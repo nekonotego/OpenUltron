@@ -468,3 +468,53 @@ def test_echo_reference_needs_no_scipy_and_never_blocks_speech(monkeypatch):
     aec = EchoCanceller()
     monkeypatch.setattr("ultron.aec._to_16k_int16", lambda *a: 1 / 0)
     aec.play(np.zeros(100, np.float32), 24000)  # logs, doesn't raise
+
+
+def test_buffered_mic_keeps_audio_while_ultron_is_busy():
+    import time
+
+    import numpy as np
+
+    from ultron.ultron_desktop import CHUNK, BufferedMic
+
+    class FakeStream:
+        n = 0
+
+        def read(self, frames):
+            time.sleep(0.005)
+            FakeStream.n += 1
+            return np.full((frames, 1), FakeStream.n, np.int16), False
+
+    mic = BufferedMic(FakeStream())
+    time.sleep(0.2)  # "busy transcribing": nothing reads for a while
+    got = [int(mic.read(CHUNK)[0][0, 0]) for _ in range(10)]
+    mic.close()
+    assert got == list(range(1, 11))  # every chunk, in order, none dropped
+
+
+def test_keyword_gain_lifts_a_quiet_mic():
+    import numpy as np
+
+    from ultron.wake_kws import KeywordWake
+
+    w = KeywordWake.__new__(KeywordWake)
+    quiet = (np.sin(np.arange(1280) / 5) * 0.03).astype(np.float32)
+    assert np.max(np.abs(w._gain(quiet))) > 0.4
+    silence = np.full(1280, 1e-5, np.float32)
+    w2 = KeywordWake.__new__(KeywordWake)
+    assert np.max(np.abs(w2._gain(silence))) < 1e-3  # capped: silence stays silent
+
+
+def test_cuda_dlls_from_the_gpu_extra_are_found(monkeypatch, tmp_path):
+    import os
+    import site
+
+    from ultron.ultron_desktop import _add_cuda_dlls
+
+    (tmp_path / "nvidia" / "cublas" / "bin").mkdir(parents=True)
+    (tmp_path / "nvidia" / "cudnn" / "bin").mkdir(parents=True)
+    monkeypatch.setattr(site, "getsitepackages", lambda: [str(tmp_path)])
+    monkeypatch.setattr(site, "getusersitepackages", lambda: str(tmp_path / "none"))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    found = _add_cuda_dlls()
+    assert len(found) == 2 and os.environ["PATH"].startswith(found[0])

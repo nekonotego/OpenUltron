@@ -240,3 +240,46 @@ def reply_rule() -> str:
         " (call the user señor), English gets English. Don't mix scripts in one"
         " sentence."
     )
+
+
+# -- the tray menu, in your primary language ---------------------------------------
+
+_MENU = {
+    "zh": {
+        "Open Ultron": "打开 Ultron",
+        "Floating widget": "悬浮球",
+        'Listening ("Ultron")': "监听中（喊 Ultron / 奥创）",
+        "Private voice (offline, robotic)": "私密语音（离线、机器音）",
+        "Microphone": "麦克风",
+        "Start with Windows": "开机启动",
+        "Pilot mode (I drive the PC)": "Pilot 模式（由我操作电脑）",
+        "Quit Ultron": "退出 Ultron",
+    },
+    "ja": {
+        "Open Ultron": "Ultron を開く",
+        "Floating widget": "フローティングボタン",
+        'Listening ("Ultron")': "待ち受け中（ウルトロン）",
+        "Private voice (offline, robotic)": "プライベート音声（オフライン・機械的）",
+        "Microphone": "マイク",
+        "Start with Windows": "Windows と同時に起動",
+        "Pilot mode (I drive the PC)": "パイロットモード（PC を操作）",
+        "Quit Ultron": "Ultron を終了",
+    },
+    "es": {
+        "Open Ultron": "Abrir Ultron",
+        "Floating widget": "Botón flotante",
+        'Listening ("Ultron")': "Escuchando («Ultrón»)",
+        "Private voice (offline, robotic)": "Voz privada (sin conexión, robótica)",
+        "Microphone": "Micrófono",
+        "Start with Windows": "Iniciar con Windows",
+        "Pilot mode (I drive the PC)": "Modo piloto (yo manejo el PC)",
+        "Quit Ultron": "Salir de Ultron",
+    },
+}
+
+
+def menu(text: str) -> str:
+    """A tray menu label in your primary language (English if not translated)."""
+    if not multilingual():
+        return text
+    return _MENU.get(primary(), {}).get(text, text)

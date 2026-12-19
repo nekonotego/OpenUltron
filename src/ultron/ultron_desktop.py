@@ -86,7 +86,10 @@ _WAKE_ANY = re.compile(
 
 
 def _wake_model() -> str:  # read late: cloud-keys.env is loaded after import
-    return os.environ.get("ULTRON_WAKE_MODEL", "tiny.en")
+    """tiny.en upstream; multilingual tiny here, so "奥创" is heard too (tiny.en wrote
+    it as "What?" and "Work on" in a live test)."""
+    default = "tiny" if lang.multilingual() else "tiny.en"
+    return os.environ.get("ULTRON_WAKE_MODEL", default)
 
 
 def _stt_device() -> str:
@@ -120,6 +123,25 @@ def _min_logprob() -> float:
         return -0.9
 
 
+def _add_cuda_dlls() -> list[str]:
+    """Make the CUDA DLLs from the `gpu` extra (pip wheels under nvidia/*/bin)
+    findable. Found live: cublas64_12.dll missing, so Whisper fell back to the CPU."""
+    import site
+
+    found = []
+    for root in [*site.getsitepackages(), site.getusersitepackages()]:
+        for bin_dir in sorted(Path(root).glob("nvidia/*/bin")):
+            found.append(str(bin_dir))
+            if hasattr(os, "add_dll_directory"):
+                try:
+                    os.add_dll_directory(str(bin_dir))
+                except OSError:
+                    pass
+    if found:
+        os.environ["PATH"] = os.pathsep.join([*found, os.environ.get("PATH", "")])
+    return found
+
+
 def load_stt(factory):
     """The speech-to-text model on the GPU when it really works there, else the CPU.
 
@@ -128,6 +150,7 @@ def load_stt(factory):
     second of silence is transcribed right away; any failure falls back to the CPU
     instead of leaving Ultron deaf."""
     if _stt_device() == "cuda":
+        _add_cuda_dlls()
         try:
             model = factory(_stt_model(), device="cuda", compute_type="int8_float16")
             segs, _ = model.transcribe(
@@ -697,6 +720,51 @@ def list_mics() -> list[str]:
 _LEARN = re.compile(r"\b(learn|train on|record|set up|remember) my voice\b", re.I)
 
 
+class BufferedMic:
+    """Reads the mic on its own thread into a queue, so nothing is lost while Ultron
+    is busy (transcribing, waking up). Found live: a slow CPU check of the wake word
+    left the stream unread and the start of the next sentence was dropped.
+    Same read() shape as a sounddevice stream: (frames, overflowed)."""
+
+    def __init__(self, stream, seconds: int = 60):
+        self.stream = stream
+        self.q: queue.Queue = queue.Queue(maxsize=seconds * SR // CHUNK)
+        self.error: Exception | None = None
+        self.closed = threading.Event()
+        self.thread = threading.Thread(
+            target=self._pump, daemon=True, name="ultron-mic"
+        )
+        self.thread.start()
+
+    def _pump(self) -> None:
+        while not self.closed.is_set():
+            try:
+                data, _ = self.stream.read(CHUNK)
+            except Exception as exc:
+                self.error = exc
+                self.q.put(None)
+                return
+            try:
+                self.q.put_nowait(data.copy())
+            except queue.Full:  # a minute behind: drop the oldest, keep listening
+                try:
+                    self.q.get_nowait()
+                except queue.Empty:
+                    pass
+                self.q.put_nowait(data.copy())
+
+    def read(self, frames: int = CHUNK):
+        item = self.q.get(timeout=5)
+        if item is None:
+            raise self.error or RuntimeError("microphone stopped")
+        return item, False
+
+    def close(self) -> None:
+        """Stop reading before the stream is closed under it."""
+        self.closed.set()
+        self.thread.join(timeout=1.0)
+
+
 class Ears:
     def __init__(self, app: UltronApp):
         self.app = app
@@ -775,7 +843,11 @@ class Ears:
                         if dev is not None
                         else "default mic",
                     )
-                    self._loop(stream, wake, stt)
+                    mic = BufferedMic(stream)
+                    try:
+                        self._loop(mic, wake, stt)
+                    finally:
+                        mic.close()
             except Exception:
                 log.warning("Microphone error; retrying in 5 s", exc_info=True)
                 self.app.set_state("error")
@@ -1418,41 +1490,35 @@ class UltronApp:
             for n in list_mics()
         ]
         return pystray.Menu(
-            Item("Open Ultron", lambda *_: open_hud(), default=True),
+            Item(lang.menu("Open Ultron"), lambda *_: open_hud(), default=True),
             Item(
-                "Floating widget",
+                lang.menu("Floating widget"),
                 lambda *_: self.toggle_widget(),
                 checked=lambda _i: self.s.get("widget", True),
             ),
             Item(
-                'Listening ("Ultron")',
+                lang.menu('Listening ("Ultron")'),
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
             ),
             Item(
-                "Private voice (offline, robotic)",
+                lang.menu("Private voice (offline, robotic)"),
                 self._toggle("private_voice"),
                 checked=lambda _i: self.s["private_voice"],
             ),
-            Item("Microphone", pystray.Menu(*mics)),
+            Item(lang.menu("Microphone"), pystray.Menu(*mics)),
             Item(
-                "Start with Windows",
+                lang.menu("Start with Windows"),
                 lambda *_: set_autostart(not autostart_on()),
                 checked=lambda _i: autostart_on(),
             ),
             Item(
-                "Pilot mode (I drive the PC)",
+                lang.menu("Pilot mode (I drive the PC)"),
                 lambda *_: self._set_pilot(not self.pilot),
                 checked=lambda _i: bool(self.pilot),
             ),
             pystray.Menu.SEPARATOR,
-            Item(
-                "Support Ultron",
-                lambda *_: webbrowser.open(
-                    "https://github.com/codeWithNitish01/OpenUltron#support-ultron"
-                ),
-            ),
-            Item("Quit Ultron", self.quit),
+            Item(lang.menu("Quit Ultron"), self.quit),
         )
 
     def toggle_widget(self) -> None:

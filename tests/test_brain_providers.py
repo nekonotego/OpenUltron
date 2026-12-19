@@ -28,3 +28,23 @@ def test_custom_provider_uses_its_base(monkeypatch):
     monkeypatch.setenv("ULTRON_API_BASE", "https://llm.example/v1/")
     monkeypatch.setenv("ULTRON_API_KEY", "k")
     assert b._endpoint("m")[0] == "https://llm.example/v1/chat/completions"
+
+
+def test_claude_and_openai_get_no_temperature():
+    """Found live: Claude 4.7+ answers 400 to temperature 0.2 on the OpenAI-compatible
+    endpoint, so every reply became 'Something went wrong'."""
+    from ultron.server.ultron_brain import fit_for_provider
+
+    body = {"temperature": 0.2, "top_p": 0.9, "model": "m"}
+    assert fit_for_provider(
+        "https://api.anthropic.com/v1/chat/completions", dict(body)
+    ) == {"model": "m"}
+    assert "temperature" not in fit_for_provider(
+        "https://api.openai.com/v1/chat/completions", dict(body)
+    )
+    assert (
+        fit_for_provider("https://api.deepseek.com/v1/chat/completions", dict(body))[
+            "temperature"
+        ]
+        == 0.2
+    )

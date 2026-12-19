@@ -18,7 +18,12 @@ try {
     uv --version
 
     Say "2/5 Python dependencies (first time: 5-10 minutes)"
-    uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
+    $extras = @("--extra", "desktop", "--extra", "voice", "--extra", "ultron-desktop", "--extra", "browser")
+    if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+        Write-Host "NVIDIA GPU found: adding the CUDA libraries for fast, accurate speech (~1.25 GB)"
+        $extras += @("--extra", "gpu")
+    }
+    uv sync @extras
     if ($LASTEXITCODE -ne 0) { throw "uv sync failed" }
 
     Say "3/5 Node.js 22+"

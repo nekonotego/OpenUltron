@@ -75,6 +75,15 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 }
 
 
+def fit_for_provider(url: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Drop what a provider refuses. OpenAI's GPT-6 models and Anthropic's Claude
+    4.7+ (OpenAI-compatible endpoint) answer 400 to any temperature below 1."""
+    if "api.openai.com" in url or "api.anthropic.com" in url:
+        body.pop("temperature", None)
+        body.pop("top_p", None)
+    return body
+
+
 def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     """(chat URL, headers, model): OmniRoute, or the provider ULTRON_PROVIDER names."""
     name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
@@ -615,8 +624,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     }
     if headers:  # a provider directly: some reject reasoning_effort
         body.pop("reasoning_effort")
-        if "api.openai.com" in url:  # OpenAI's GPT-6 models refuse a temperature
-            body.pop("temperature")
+        fit_for_provider(url, body)
     content, calls, t = "", {}, time.time()
     try:
         with httpx.stream(
@@ -626,6 +634,11 @@ def _chat_stream(  # -> Generator[str, None, dict]
             headers=headers,
             timeout=httpx.Timeout(60, read=20),  # a stalled model hands over sooner
         ) as r:
+            if getattr(r, "is_error", False):
+                r.read()
+                logger.warning(
+                    "Brain provider said %s: %s", r.status_code, r.text[:300]
+                )
             r.raise_for_status()
             for line in r.iter_lines():
                 if not line.startswith("data:"):

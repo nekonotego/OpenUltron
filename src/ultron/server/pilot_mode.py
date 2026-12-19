@@ -218,6 +218,7 @@ def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
         "temperature": 0.1,
         "stream": True,
     }
+    b.fit_for_provider(url, body)  # Claude 4.7+ refuses temperature < 1
     tries = [body]
     if not headers:  # OmniRoute: Pilot's own model first, the brain's if that fails
         body["reasoning_effort"] = "none"

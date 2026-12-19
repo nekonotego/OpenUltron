@@ -187,6 +187,16 @@ class KeywordWake:
         if spotters:
             log.info("Keyword wake word on (%s)", ", ".join(self.languages))
 
+    def _gain(self, x: np.ndarray) -> np.ndarray:
+        """Bring a quiet laptop mic up to a level the models were trained on. Found
+        live: peaks around 3% of full scale, where "Ultron" was never spotted. The
+        gain follows the loudest recent sound (slow decay) and is capped at 20x so
+        silence stays quiet."""
+        peak = float(np.max(np.abs(x))) if len(x) else 0.0
+        self._peak = max(peak, getattr(self, "_peak", 0.0) * 0.995)
+        gain = min(20.0, max(1.0, 0.5 / max(self._peak, 1e-4)))
+        return np.clip(x * gain, -1.0, 1.0)
+
     def accept(self, chunk: np.ndarray) -> str | None:
         """16 kHz int16 or float32 audio -> the keyword, if one just ended."""
         if not self.ready:
@@ -194,6 +204,7 @@ class KeywordWake:
         x = chunk.astype(np.float32)
         if chunk.dtype == np.int16:
             x /= 32768.0
+        x = self._gain(x)
         hit = None
         with self._lock:
             for spotter, stream in self._spotters:
