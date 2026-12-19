@@ -221,16 +221,27 @@ def load_stt(factory):
     not when the model loads, and a brand-new GPU may have no kernels yet. So one
     second of silence is transcribed right away; any failure falls back to the CPU
     instead of leaving Ultron deaf."""
+    # A driver or kernel problem can kill the process outright instead of raising.
+    # This file is there only while the GPU is being tried: found at start, it means
+    # the last try crashed, so this start uses the CPU instead of crashing again.
+    trying = HOME_DIR / "stt-gpu-trying"
+    if _stt_device() == "cuda" and trying.exists():
+        log.warning("The GPU crashed Ultron last time; speech-to-text on the CPU")
+        trying.unlink(missing_ok=True)  # next start tries the GPU again
+        os.environ["ULTRON_STT_DEVICE"] = "cpu"
     if _stt_device() == "cuda":
         _add_cuda_dlls()
         try:
+            trying.write_text(str(time.time()), encoding="utf-8")
             model = factory(_stt_model(), device="cuda", compute_type="int8_float16")
             segs, _ = model.transcribe(
                 np.zeros(SR, np.float32), language="en", beam_size=1
             )
             list(segs)
+            trying.unlink(missing_ok=True)
             return model, "cuda"
         except Exception as exc:
+            trying.unlink(missing_ok=True)
             log.warning("GPU speech-to-text failed (%s); using the CPU", exc)
             os.environ["ULTRON_STT_DEVICE"] = "cpu"  # the CPU default model from now on
     return factory(_stt_model(), device="cpu", compute_type="int8"), "cpu"

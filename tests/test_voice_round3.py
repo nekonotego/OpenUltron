@@ -244,3 +244,19 @@ def test_wake_attempts_saved_but_not_rechecked(monkeypatch, tmp_path):
     assert not seen  # wake attempts are for the wake word, not Whisper's line
     note = json.loads(next(samples.samples_dir().glob("*.json")).read_text("utf-8"))
     assert note["kind"] == "wake" and note["woke"] is True
+
+
+def test_gpu_crash_last_time_uses_cpu(monkeypatch, tmp_path):
+    monkeypatch.setattr(d, "HOME_DIR", tmp_path)
+    monkeypatch.setenv("ULTRON_STT_DEVICE", "cuda")
+    monkeypatch.delenv("ULTRON_DESKTOP_STT", raising=False)
+    (tmp_path / "stt-gpu-trying").write_text("1")  # the last GPU try never finished
+    seen = []
+
+    def factory(model, device, compute_type):
+        seen.append(device)
+        return object()
+
+    _, device = d.load_stt(factory)
+    assert device == "cpu" and seen == ["cpu"]
+    assert not (tmp_path / "stt-gpu-trying").exists()  # next start tries the GPU again

@@ -18,8 +18,23 @@ try {
     uv --version
 
     Say "2/5 Python dependencies (first time: 5-10 minutes)"
+    # A running Ultron holds files in .venv open, and Windows then refuses to update
+    # them. Stop only the Python and Node processes that run from this folder.
+    $here = $PWD.Path
+    $mine = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        ($_.ExecutablePath -and $_.ExecutablePath.StartsWith("$here\.venv\", "OrdinalIgnoreCase")) -or
+        ($_.Name -eq "node.exe" -and $_.CommandLine -and $_.CommandLine.IndexOf($here, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+    }
+    if ($mine) {
+        Write-Host "Stopping the running Ultron first ($(@($mine).Count) processes)"
+        $mine | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+    }
     $extras = @("--extra", "desktop", "--extra", "voice", "--extra", "ultron-desktop", "--extra", "browser")
-    if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+    # nvidia-smi is not always on PATH; the display adapter list always names the GPU.
+    $nvidia = (Get-Command nvidia-smi -ErrorAction SilentlyContinue) -or
+        (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "NVIDIA" })
+    if ($nvidia) {
         Write-Host "NVIDIA GPU found: adding the CUDA libraries for fast, accurate speech (~1.25 GB)"
         $extras += @("--extra", "gpu")
     }
