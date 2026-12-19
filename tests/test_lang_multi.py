@@ -427,3 +427,25 @@ def test_unsafe_archive_paths_are_refused(tmp_path):
     with tarfile.open(fileobj=buf) as tar, pytest.raises(ValueError):
         _safe_extract(tar, tmp_path)
     assert not (tmp_path.parent / "evil.txt").exists()
+
+
+def test_gpu_failure_falls_back_to_cpu(monkeypatch):
+    from ultron import ultron_desktop as d
+
+    monkeypatch.setenv("ULTRON_STT_DEVICE", "cuda")
+    monkeypatch.delenv("ULTRON_DESKTOP_STT", raising=False)
+    monkeypatch.delenv("ULTRON_LANG", raising=False)
+    made = []
+
+    class FakeModel:
+        def __init__(self, name, device, compute_type):
+            made.append((name, device))
+            self.device = device
+
+        def transcribe(self, audio, **kw):
+            if self.device == "cuda":
+                raise RuntimeError("Library cublas64_12.dll is not found")
+            return iter([]), None
+
+    model, device = d.load_stt(FakeModel)
+    assert device == "cpu" and made == [("large-v3-turbo", "cuda"), ("small", "cpu")]

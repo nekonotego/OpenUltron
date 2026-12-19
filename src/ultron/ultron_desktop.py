@@ -120,6 +120,27 @@ def _min_logprob() -> float:
         return -0.9
 
 
+def load_stt(factory):
+    """The speech-to-text model on the GPU when it really works there, else the CPU.
+
+    CUDA can fail late on Windows: the cuBLAS/cuDNN DLLs load on the first transcribe,
+    not when the model loads, and a brand-new GPU may have no kernels yet. So one
+    second of silence is transcribed right away; any failure falls back to the CPU
+    instead of leaving Ultron deaf."""
+    if _stt_device() == "cuda":
+        try:
+            model = factory(_stt_model(), device="cuda", compute_type="int8_float16")
+            segs, _ = model.transcribe(
+                np.zeros(SR, np.float32), language="en", beam_size=1
+            )
+            list(segs)
+            return model, "cuda"
+        except Exception as exc:
+            log.warning("GPU speech-to-text failed (%s); using the CPU", exc)
+            os.environ["ULTRON_STT_DEVICE"] = "cpu"  # the CPU default model from now on
+    return factory(_stt_model(), device="cpu", compute_type="int8"), "cpu"
+
+
 class Heard:
     """One transcribed utterance: text, its language and whether Whisper was sure."""
 
@@ -711,13 +732,8 @@ class Ears:
         # Chinese needs a multilingual model: "small" on the CPU by default (base is too
         # weak for Chinese). With VRAM to spare: ULTRON_STT_DEVICE=cuda and
         # ULTRON_DESKTOP_STT=large-v3-turbo.
-        device = _stt_device()
+        stt, device = load_stt(WhisperModel)
         log.info("Speech-to-text: %s on %s", _stt_model(), device)
-        stt = WhisperModel(
-            _stt_model(),
-            device=device,
-            compute_type="int8" if device == "cpu" else "int8_float16",
-        )
         return wake, stt
 
     @staticmethod
