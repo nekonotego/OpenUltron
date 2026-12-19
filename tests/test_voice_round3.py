@@ -260,3 +260,18 @@ def test_gpu_crash_last_time_uses_cpu(monkeypatch, tmp_path):
     _, device = d.load_stt(factory)
     assert device == "cpu" and seen == ["cpu"]
     assert not (tmp_path / "stt-gpu-trying").exists()  # next start tries the GPU again
+
+
+def test_wake_burst_uses_the_gpu_model(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        d,
+        "transcribe",
+        lambda m, a, model: (
+            seen.append(m) or d.Heard("奥创，帮我开浏览器", "zh", -0.3, 1, 1)
+        ),
+    )
+    ears = d.Ears.__new__(d.Ears)
+    ears.burst_stt = "big"
+    assert d._WAKE_ANY.search(ears.burst_text(object(), np.zeros(16000, np.float32)))
+    assert seen == ["big"]

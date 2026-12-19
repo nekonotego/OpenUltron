@@ -37,12 +37,15 @@ def start_hotkey(on_toggle) -> None:
 
     def loop() -> None:
         user32 = ctypes.windll.user32
-        if not user32.RegisterHotKey(
-            None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE
-        ):
-            log.warning("Dictation hotkey Ctrl+Alt+Space is taken by another app")
+        # Ctrl+Alt+Space first; if another app (often an input method) has it,
+        # Ctrl+Alt+D. Found live: Ctrl+Alt+Space was taken.
+        for vk, name in ((VK_SPACE, "Ctrl+Alt+Space"), (0x44, "Ctrl+Alt+D")):
+            if user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, vk):
+                log.info("Dictation hotkey: %s", name)
+                break
+            log.warning("Dictation hotkey %s is taken by another app", name)
+        else:
             return
-        log.info("Dictation hotkey: Ctrl+Alt+Space")
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_HOTKEY:

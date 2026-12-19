@@ -891,10 +891,22 @@ class Ears:
         # ULTRON_DESKTOP_STT=large-v3-turbo.
         stt, device = load_stt(WhisperModel)
         log.info("Speech-to-text: %s on %s", _stt_model(), device)
+        # On a GPU the big model checks wake bursts too: a fraction of a second there,
+        # and it hears "奥创" where tiny on the CPU wrote "Bon wah, bon, bon" (live test).
+        self.burst_stt = stt if device == "cuda" and lang.multilingual() else None
         return wake, stt
 
-    @staticmethod
-    def burst_text(wake, audio: np.ndarray) -> str:
+    def burst_text(self, wake, audio: np.ndarray) -> str:
+        big = getattr(self, "burst_stt", None)
+        if big is not None:
+            try:
+                heard = transcribe(big, audio, _stt_model())
+                log.info("Burst [%s]: %r", heard.lang, heard.text[:80])
+                return heard.text
+            except Exception:
+                log.warning(
+                    "Burst on the GPU failed; using the small model", exc_info=True
+                )
         segs, _ = wake.transcribe(
             audio,
             language=_language(_wake_model()),
