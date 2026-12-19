@@ -20,6 +20,10 @@ PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
 RATE = os.environ.get("ULTRON_RATE", "-6%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
 HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", "hi-IN-MadhurNeural")
+# Chinese / Japanese read by an English voice come out as noise: they get their own voice.
+# Yunjian is the deepest Mandarin male voice, so the Ultron effect still fits it.
+ZH_VOICE = os.environ.get("ULTRON_ZH_VOICE", "zh-CN-YunjianNeural")
+JA_VOICE = os.environ.get("ULTRON_JA_VOICE", "ja-JP-KeitaNeural")
 # Hindi in Latin letters ("haan sir, koi aur baat") too: the model often writes it that
 # way, and the Hindi voice reads it far better (Whisper check: 0.97 vs 0.78 match).
 # ponytail: a word list, not a language model; grow it from what Ultron actually says.
@@ -38,6 +42,19 @@ def is_hindi(text: str) -> bool:
     words = re.findall(r"[a-z]+", text.lower())
     hits = sum(w in _HINGLISH for w in words)
     return hits >= 2 and hits >= 0.25 * len(words)
+
+
+def pick_voice(text: str, voice: str | None = None) -> str:
+    """The Edge voice for this sentence: its language decides, then the user's choice."""
+    from ultron import lang
+
+    if lang.is_japanese(text):
+        return JA_VOICE
+    if lang.is_chinese(text):
+        return ZH_VOICE
+    if is_hindi(text):
+        return HINDI_VOICE
+    return voice or VOICE
 
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
@@ -89,7 +106,7 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
         buf = b""
         async for chunk in edge_tts.Communicate(
             text,
-            HINDI_VOICE if is_hindi(text) else voice or VOICE,
+            pick_voice(text, voice),
             rate=RATE,
             pitch=PITCH,
         ).stream():
@@ -126,6 +143,13 @@ if __name__ == "__main__":
         "Aaj Hyderabad mein clear sky hai, temperature 23.7°C aur feels like 24.9°C."
     )
     assert is_hindi("नमस्ते सर")
+    assert pick_voice("好的先生，计算器已经打开了。") == ZH_VOICE
+    assert pick_voice("はい、電卓を開きました。") == JA_VOICE
+    assert (
+        pick_voice("Done, sir. Chrome is open.", "en-GB-RyanNeural")
+        == "en-GB-RyanNeural"
+    )
+    assert pick_voice("已经在 Chrome 里打开了 YouTube。") == ZH_VOICE
     assert not is_hindi("It's 12:26 AM. Your latest email is from GitHub.")
     assert not is_hindi("Open my email and read the latest message to me.")
     print("ultron fx ok")

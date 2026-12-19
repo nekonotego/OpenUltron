@@ -57,7 +57,7 @@ const KOKORO_VOICES = [
 type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN';
+  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'zh-CN' | 'ja-JP';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -76,7 +76,7 @@ type Settings = {
 const DEFAULTS: Settings = {
   accent: 'ultron',
   ears: 'browser',
-  lang: 'en-IN',
+  lang: 'zh-CN', // this fork: Chinese first
   engine: 'ultron',
   browserVoice: '',
   kokoroVoice: 'bm_george',
@@ -139,7 +139,13 @@ function systemPrompt(s: Settings): string {
       ? 'Reply in one to three short spoken sentences.'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
   const language =
-    s.lang === 'hi-IN'
+    s.lang === 'zh-CN'
+      ? 'Reply in spoken Simplified Chinese (keep English product names in Latin letters) and call the user 先生. ' +
+        'If the user speaks English or Japanese, reply in that language instead.'
+      : s.lang === 'ja-JP'
+      ? 'Reply in spoken Japanese (keep English product names in Latin letters). ' +
+        'If the user speaks English or Chinese, reply in that language instead.'
+      : s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
       : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
         'Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in Devanagari script ' +
@@ -771,14 +777,23 @@ export function UltronPage() {
       new Promise<void>((resolve) => {
         if (runId !== runIdRef.current) return resolve();
         const s = settingsRef.current;
-        // Hindi needs a Hindi voice: an English one mangles it
-        const hindi = /[\u0900-\u097f]/.test(text);
+        // Hindi, Japanese and Chinese need their own voice: an English one mangles them.
+        const own = /[\u0900-\u097f]/.test(text)
+          ? 'hi-IN'
+          : /[\u3040-\u30ff]/.test(text)
+          ? 'ja-JP'
+          : /[\u4e00-\u9fff]/.test(text)
+          ? 'zh-CN'
+          : '';
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang).catch(() => undefined).then(resolve);
+        if (onPhone()) return void speakNative(text, own || s.lang).catch(() => undefined).then(resolve);
         const u = new SpeechSynthesisUtterance(text);
-        const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
+        const v = own
+          ? speechSynthesis.getVoices().find((x) => x.lang === own && /Natural/i.test(x.name)) ||
+            speechSynthesis.getVoices().find((x) => x.lang === own)
+          : pickBrowserVoice(s.browserVoice);
         if (v) u.voice = v;
-        if (hindi) u.lang = 'hi-IN';
+        if (own) u.lang = own;
         u.rate = s.rate;
         u.onend = u.onerror = () => resolve();
         speechSynthesis.speak(u);
@@ -899,7 +914,7 @@ export function UltronPage() {
         replyRef.current = cleanForSpeech(full);
         setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown }]);
         let m: RegExpMatchArray | null;
-        while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
+        while ((m = pending.match(/^([\s\S]*?(?:[.!?…।](?=\s)|[。！？；]))\s*/))) {
           speak(m[1]);
           pending = pending.slice(m[0].length);
         }
@@ -998,7 +1013,7 @@ export function UltronPage() {
       say({ role: 'ultron', text: shown });
       spokenRef.current = shown;
       go('speaking');
-      for (const part of shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
+      for (const part of shown.match(/[^.!?…।。！？；]+[.!?…।。！？；]*\s*/g) || [shown]) {
         if (runId !== runIdRef.current) return;
         if (s.engine !== 'browser') {
           const blob = await (s.engine === 'ultron'
@@ -1828,6 +1843,8 @@ export function UltronPage() {
                 <option value="en-GB">English (UK)</option>
                 <option value="en-US">English (US)</option>
                 <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
+                <option value="zh-CN">中文（普通话，奥创用中文回答）</option>
+                <option value="ja-JP">日本語（日本語で返事）</option>
               </select>
             </label>
 

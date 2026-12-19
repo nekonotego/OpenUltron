@@ -37,7 +37,7 @@ from urllib.parse import urlparse
 import httpx
 import numpy as np
 
-from ultron import voice_id
+from ultron import lang, voice_id
 from ultron.core.paths import get_config_dir
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,10 +71,38 @@ _STOP = re.compile(
 )
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
 _ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
-_WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
+# "奥创" has no word boundary before the Chinese that follows it, so it gets no \b.
+_WAKE_PREFIX = re.compile(
+    r"^\W*(?:(hey|hi|he|okay|ok)?\W*"
+    + _ULTRON
+    + r"\b|(嘿|喂)?\W*"
+    + lang.WAKE_ZH
+    + r")\W*",
+    re.I,
+)
 _WAKE_ANY = re.compile(
-    r"\b" + _ULTRON + r"\b", re.I
-)  # detection: "Ultron" anywhere in the burst
+    r"\b" + _ULTRON + r"\b|" + lang.WAKE_ZH, re.I
+)  # detection: "Ultron" (or "奥创") anywhere in the burst
+
+
+def _wake_model() -> str:  # read late: cloud-keys.env is loaded after import
+    return os.environ.get("ULTRON_WAKE_MODEL", "tiny.en")
+
+
+def _stt_model() -> str:
+    return os.environ.get(
+        "ULTRON_DESKTOP_STT", "small" if lang.multilingual() else "base.en"
+    )
+
+
+def _language(model: str) -> str | None:
+    """English-only models get "en"; multilingual ones ULTRON_STT_LANG (zh, ja...)
+    or None, which lets Whisper detect the language of each sentence."""
+    if model.endswith(".en") or not lang.multilingual():
+        return "en"
+    return os.environ.get("ULTRON_STT_LANG", "").strip() or None
+
+
 _STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
@@ -324,7 +352,7 @@ AUDIO_LOCK = threading.Lock()
 
 
 def _words(text: str) -> list[str]:
-    return [w for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) > 2]
+    return lang.words(text)  # Latin words, plus character pairs for Chinese/Japanese
 
 
 def is_echo(heard: str, said: list[str]) -> bool:
@@ -470,7 +498,7 @@ class Brain:
     def ask(self, text: str, on_text=None) -> str:
         self.history.append({"role": "user", "content": text})
         messages = [
-            {"role": "system", "content": self.SYSTEM},
+            {"role": "system", "content": self.SYSTEM + lang.reply_rule()},
             {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
             {
                 "role": "assistant",
@@ -493,7 +521,7 @@ class Brain:
                         break
                     full += delta
                     pending += delta
-                    while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
+                    while m := lang.SENTENCE.match(pending):
                         self.mouth.say(_persona(m.group(1)))
                         pending = pending[m.end() :]
         except Exception as exc:
@@ -561,11 +589,19 @@ class Ears:
 
         # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
         # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
-        wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
+        # ULTRON_WAKE_MODEL=tiny (multilingual) also hears "奥创"; tiny.en is the tested
+        # default and hears "Ultron" best.
+        wake = WhisperModel(
+            _wake_model(), device="cpu", compute_type="int8", cpu_threads=2
+        )
+        # Chinese needs a multilingual model: "small" on the CPU by default (base is too
+        # weak for Chinese). With VRAM to spare: ULTRON_STT_DEVICE=cuda and
+        # ULTRON_DESKTOP_STT=large-v3-turbo.
+        device = os.environ.get("ULTRON_STT_DEVICE", "cpu")
         stt = WhisperModel(
-            os.environ.get("ULTRON_DESKTOP_STT", "base.en"),
-            device="cpu",
-            compute_type="int8",
+            _stt_model(),
+            device=device,
+            compute_type="int8" if device == "cpu" else "float16",
         )
         return wake, stt
 
@@ -573,7 +609,7 @@ class Ears:
     def burst_text(wake, audio: np.ndarray) -> str:
         segs, _ = wake.transcribe(
             audio,
-            language="en",
+            language=_language(_wake_model()),
             beam_size=1,
             hotwords="Ultron",
             without_timestamps=True,
@@ -707,7 +743,7 @@ class Ears:
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
                 if wake_word:
-                    self.app.mouth.say("Yes, sir?")
+                    self.app.mouth.say(lang.ack())
                     self.app.conversing = True
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
@@ -716,18 +752,18 @@ class Ears:
         # ("bug boundary"). For more accuracy set ULTRON_DESKTOP_STT=small (about 4x slower on CPU).
         segs, _ = stt.transcribe(
             audio,
-            language="en",
+            language=_language(_stt_model()),
             beam_size=5,
             vad_filter=True,
-            initial_prompt=_STT_HINTS,
+            initial_prompt=lang.stt_hint() if lang.multilingual() else _STT_HINTS,
             hotwords=os.environ.get("ULTRON_STT_HOTWORDS", "").strip() or None,
         )
         text = " ".join(seg.text for seg in segs).strip()
         text = _WAKE_PREFIX.sub("", text).strip()
         log.info("Heard: %s", text[:200])
-        if not text or _HALLUCINATION.match(text):
+        if not text or _HALLUCINATION.match(text) or lang.HALLUCINATION_CJK.match(text):
             if wake_word:
-                self.app.mouth.say("Yes, sir?")
+                self.app.mouth.say(lang.ack())
                 self.app.conversing = True
             return
         if not voice_id.is_owner(audio):
@@ -738,7 +774,7 @@ class Ears:
         if self.app.mouth.echo(text):
             log.info("Ignored: Ultron's own voice")
             return
-        if _STOP.match(text):
+        if _STOP.match(text) or lang.STOP_CJK.match(text):
             self.app.mouth.stop()
             self.app.conversing = False
             return

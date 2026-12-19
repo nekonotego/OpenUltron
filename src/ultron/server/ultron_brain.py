@@ -29,6 +29,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from ultron import lang
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -101,6 +102,20 @@ _YES = re.compile(
     re.I,
 )
 _NO = re.compile(r"^\s*(no|nope|nah|cancel|stop|don'?t|mat|nahi|rehne do)\b", re.I)
+
+
+class _Either:
+    """English/Hindi pattern or the Chinese/Japanese one (ultron.lang): same .match()."""
+
+    def __init__(self, *patterns: re.Pattern[str]):
+        self.patterns = patterns
+
+    def match(self, text: str):  # noqa: ANN201
+        return next((m for p in self.patterns if (m := p.match(text))), None)
+
+
+_YES = _Either(_YES, lang.YES_CJK)
+_NO = _Either(_NO, lang.NO_CJK)
 _YES_AND = re.compile(
     r"^\s*(yes|yeah|yep|ok(ay)?|sure|go ahead|haan?)\b[\s,.!]*(.*)$", re.I
 )
@@ -473,7 +488,10 @@ def desktop_control_enabled() -> bool:  # Windows only (UI Automation)
 
 
 def _bugbounty_enabled() -> bool:
-    return not _env_disabled("ULTRON_DISABLE_BUGBOUNTY")
+    """Off unless asked for: this fork ships it opt-in (ULTRON_ENABLE_BUGBOUNTY=1)."""
+    return _env_disabled("ULTRON_ENABLE_BUGBOUNTY") and not _env_disabled(
+        "ULTRON_DISABLE_BUGBOUNTY"
+    )
 
 
 def _guard_prompt() -> str:
@@ -483,6 +501,7 @@ def _guard_prompt() -> str:
         + _GUARD_CORE_TOOLS
         + (_GUARD_BUGBOUNTY if _bugbounty_enabled() else "")
         + _GUARD_OUTRO
+        + lang.reply_rule()
     )
 
 
