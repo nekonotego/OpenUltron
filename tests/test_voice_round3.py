@@ -289,3 +289,12 @@ def test_window_mic_48k_is_lowpassed_before_16k():
     out = voice_id.to_16k(voice, 48000)
     assert len(out) == 16000 and 0.9 < np.abs(out[200:-200]).max() < 1.05
     assert voice_id.to_16k(voice[:16000], 16000) is not None
+
+
+def test_stuck_mic_restarts_ultron(monkeypatch):
+    # Found live: after "Stream is stopped" the ears never came back.
+    codes = []
+    monkeypatch.setattr(d.os, "_exit", lambda c: codes.append(c))
+    ears = d.Ears.__new__(d.Ears)
+    ears._stuck()
+    assert codes == [4]  # nonzero: the watchdog starts a fresh process

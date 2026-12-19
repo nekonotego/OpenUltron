@@ -942,6 +942,10 @@ class Ears:
                         if dev is not None
                         else "default mic",
                     )
+                    rescue = getattr(self, "_rescue", None)
+                    if rescue is not None:
+                        rescue.cancel()
+                        self._rescue = None
                     mic = BufferedMic(stream)
                     try:
                         self._loop(mic, wake, stt)
@@ -950,15 +954,34 @@ class Ears:
             except Exception:
                 log.warning("Microphone error; retrying in 5 s", exc_info=True)
                 self.app.set_state("error")
+                # Found live: after "Stream is stopped" the log went silent for good, the
+                # ears stuck in the audio reset or the reopen. If the mic is not back within
+                # 45 s, exit with an error: the watchdog starts a fresh process, which
+                # always gets the mic back.
+                rescue = threading.Timer(45, self._stuck)
+                rescue.daemon = True
+                rescue.start()
                 time.sleep(5)
                 # A dead stream (device reset, sleep, a mic unplugged) leaves PortAudio in a bad
                 # state; reopening on top of it can corrupt memory and kill the app. Start it fresh.
                 try:
-                    with AUDIO_LOCK:
+                    # Never wait forever for Ultron's own playback to let go of the audio.
+                    got = AUDIO_LOCK.acquire(timeout=5)
+                    try:
+                        self.app.mouth.stop()
                         sd._terminate()
                         sd._initialize()
+                    finally:
+                        if got:
+                            AUDIO_LOCK.release()
                 except Exception:
                     log.warning("Audio reset failed", exc_info=True)
+                self._rescue = rescue  # cancelled once the mic is open again
+
+    def _stuck(self) -> None:
+        log.error("Microphone did not come back in 45 s; restarting Ultron")
+        logging.shutdown()
+        os._exit(4)  # nonzero: the watchdog starts a fresh process
 
     def _loop(self, stream, wake, stt) -> None:
         s = self.app.s
