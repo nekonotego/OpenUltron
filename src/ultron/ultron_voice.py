@@ -2,7 +2,8 @@
 
 Used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
 Where the voice comes from, first that works (each per language: zh, ja, es, en):
-1. ULTRON_TTS_URL: your own local voice server (e.g. 声坊), POST {"text","lang","voice"}
+1. ULTRON_TTS_URL: your own local voice server, POST {"text","lang","voice"}
+   (e.g. 声坊: http://127.0.0.1:7860/v1/tts)
    -> audio file (wav/flac/ogg). ULTRON_TTS_VOICE_<LANG> picks the voice per language.
 2. ElevenLabs: ELEVENLABS_API_KEY + ELEVENLABS_VOICE (one multilingual voice keeps the
    same Ultron in every language) or ELEVENLABS_VOICE_<LANG>.
@@ -81,7 +82,7 @@ def _local_tts(text: str, code: str) -> tuple[np.ndarray, int] | None:
     r = httpx.post(
         url,
         json={"text": text, "lang": code, "voice": _per_lang("ULTRON_TTS_VOICE", code)},
-        timeout=float(os.environ.get("ULTRON_TTS_TIMEOUT", "8")),
+        timeout=float(os.environ.get("ULTRON_TTS_TIMEOUT", "20")),
     )
     r.raise_for_status()
     data, sr = sf.read(io.BytesIO(r.content), dtype="float32")
