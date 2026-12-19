@@ -449,3 +449,22 @@ def test_gpu_failure_falls_back_to_cpu(monkeypatch):
 
     model, device = d.load_stt(FakeModel)
     assert device == "cpu" and made == [("large-v3-turbo", "cuda"), ("small", "cpu")]
+
+
+def test_echo_reference_needs_no_scipy_and_never_blocks_speech(monkeypatch):
+    import sys
+
+    import numpy as np
+    import pytest
+
+    pytest.importorskip("livekit")
+    from ultron.aec import EchoCanceller, _to_16k_int16
+
+    # Found on Windows: scipy's resampler probed a half-imported torch and raised,
+    # and Ultron went silent. The reference must not touch scipy at all.
+    monkeypatch.setitem(sys.modules, "scipy.signal", None)
+    x = _to_16k_int16(np.sin(np.arange(24000) / 10).astype(np.float32), 24000)
+    assert len(x) == 16000 and x.dtype == np.int16
+    aec = EchoCanceller()
+    monkeypatch.setattr("ultron.aec._to_16k_int16", lambda *a: 1 / 0)
+    aec.play(np.zeros(100, np.float32), 24000)  # logs, doesn't raise

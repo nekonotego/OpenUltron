@@ -569,7 +569,10 @@ class Mouth:
                 if gen == self.gen:
                     if audio is not None:
                         with AUDIO_LOCK:
-                            self.aec.play(*audio)
+                            try:
+                                self.aec.play(*audio)
+                            except Exception:  # speak anyway
+                                log.warning("Echo reference failed", exc_info=True)
                             sd.play(*audio)
                             sd.wait()
                     else:

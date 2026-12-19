@@ -112,7 +112,20 @@ def _elevenlabs(text: str, code: str) -> tuple[np.ndarray, int] | None:
 
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
-    """Metallic resonance + a second, slightly late voice + a faint digital buzz."""
+    """Metallic resonance + a second, slightly late voice + a faint digital buzz.
+    If the effect fails (scipy can trip over a half-imported torch on another
+    thread), the clean voice is returned: never silence."""
+    try:
+        return _fx(audio, sr, amount)
+    except Exception as exc:
+        import logging
+
+        logging.getLogger("ultron.voice").warning("Voice effect skipped: %s", exc)
+        x = audio.mean(axis=1) if audio.ndim > 1 else audio
+        return np.asarray(x, dtype=np.float32)
+
+
+def _fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
     from scipy.signal import butter, lfilter
 
     k = float(os.environ.get("ULTRON_FX", "1")) if amount is None else amount

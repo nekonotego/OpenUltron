@@ -25,15 +25,16 @@ _MAX_FAILURES = 5
 
 
 def _to_16k_int16(audio: np.ndarray, sr: int) -> np.ndarray:
+    """Mono 16 kHz int16. Plain linear interpolation: plenty for an echo reference,
+    and numpy only. (scipy's resampler probes for torch, which crashed when another
+    thread was still importing it.)"""
     x = audio.mean(axis=1) if audio.ndim > 1 else audio
     x = np.asarray(x, dtype=np.float32)
-    if sr != RATE:
-        from math import gcd
-
-        from scipy.signal import resample_poly
-
-        g = gcd(sr, RATE)
-        x = resample_poly(x, RATE // g, sr // g).astype(np.float32)
+    if sr != RATE and len(x):
+        n = int(round(len(x) * RATE / sr))
+        x = np.interp(np.arange(n) * (sr / RATE), np.arange(len(x)), x).astype(
+            np.float32
+        )
     return (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16)
 
 
@@ -75,7 +76,11 @@ class EchoCanceller:
         """Ultron is about to play this: it becomes the far-end reference."""
         if not self.active:
             return
-        far = _to_16k_int16(audio, sr)
+        try:
+            far = _to_16k_int16(audio, sr)
+        except Exception as exc:  # never let echo cancelling stop Ultron speaking
+            log.warning("Echo reference skipped: %s", exc)
+            return
         with self._lock:
             rest = self._far[self._cursor :]
             self._far = np.concatenate([rest, far]) if len(rest) else far
