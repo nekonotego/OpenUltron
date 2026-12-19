@@ -275,3 +275,17 @@ def test_wake_burst_uses_the_gpu_model(monkeypatch):
     ears.burst_stt = "big"
     assert d._WAKE_ANY.search(ears.burst_text(object(), np.zeros(16000, np.float32)))
     assert seen == ["big"]
+
+
+def test_window_mic_48k_is_lowpassed_before_16k():
+    # Found live: the owner was turned away as "not your voice". A 12 kHz sound at
+    # 48 kHz must not fold into the voice band (it would land at 4 kHz).
+    from ultron import voice_id
+
+    t = np.arange(48000) / 48000
+    hiss = np.sin(2 * np.pi * 12000 * t).astype(np.float32)
+    voice = np.sin(2 * np.pi * 300 * t).astype(np.float32)
+    assert np.abs(voice_id.to_16k(hiss, 48000)[200:-200]).max() < 0.02
+    out = voice_id.to_16k(voice, 48000)
+    assert len(out) == 16000 and 0.9 < np.abs(out[200:-200]).max() < 1.05
+    assert voice_id.to_16k(voice[:16000], 16000) is not None

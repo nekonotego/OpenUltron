@@ -111,6 +111,26 @@ def _session():
     return ort.InferenceSession(str(MODEL), providers=["CPUExecutionProvider"])
 
 
+def to_16k(pcm: np.ndarray, rate: int) -> np.ndarray:
+    """float audio at `rate` Hz -> 16 kHz, low-passed first.
+
+    The window's mic runs at 48 kHz. Plain interpolation down to 16 kHz folds
+    everything above 8 kHz back into the voice band, so the voiceprint of the same
+    person came out different from the one learned from decoded (properly resampled)
+    recordings, and the owner was turned away as "not your voice" (live, 2026-12-20).
+    """
+    pcm = np.asarray(pcm, dtype=np.float32)
+    if rate == SR or not len(pcm):
+        return pcm
+    if rate > SR:  # windowed-sinc low-pass at 7.6 kHz before dropping samples
+        fc = 0.95 * (SR / 2) / rate
+        n = np.arange(-64, 65)
+        taps = 2 * fc * np.sinc(2 * fc * n) * np.blackman(len(n))
+        pcm = np.convolve(pcm, (taps / taps.sum()).astype(np.float32), mode="same")
+    t = np.arange(0, len(pcm), rate / SR)
+    return np.interp(t, np.arange(len(pcm)), pcm).astype(np.float32)
+
+
 def embed(audio: np.ndarray) -> np.ndarray:
     """Unit-length 256-number voiceprint of one clip (16 kHz float audio)."""
     out = _session().run(None, {"feats": fbank(audio)[None]})[0][0]

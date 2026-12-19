@@ -13,7 +13,7 @@ import { authHeaders } from './api';
 import { hub } from './phone';
 
 /** owner: answer it. short: rejected only because it was too short to judge. */
-export type Verdict = { owner: boolean; short: boolean };
+export type Verdict = { owner: boolean; short: boolean; score?: number | null };
 
 const OWNER: Verdict = { owner: true, short: false };
 // A hung server must not hang the reply: give up and fail open (the check takes ~0.3 s).
@@ -30,7 +30,7 @@ export async function checkOwnerPcm(pcm: Int16Array<ArrayBuffer>, rate: number):
     });
     const d = await r.json();
     console.info('[ultron] voice check', d.score);
-    return { owner: d.owner !== false, short: d.too_short === true };
+    return { owner: d.owner !== false, short: d.too_short === true, score: d.score };
   } catch (e) {
     console.warn('[ultron] voice check failed:', e);
     return OWNER;
@@ -60,7 +60,7 @@ export async function isOwnerBlob(blob: Blob): Promise<Verdict> {
 export function ignoredNote(said: string, v: Verdict): string {
   return v.short
     ? `Didn't act on “${said}”: too short to tell it's you. Say a bit more, like “yes, please, Ultron” or “no, cancel that”, or type it.`
-    : `Ignored “${said}” (not your voice).`;
+    : `Ignored “${said}”${typeof v.score === 'number' ? ` (voice match ${v.score.toFixed(2)})` : ''} (not your voice).`;
 }
 
 /** Is this system line one of ignoredNote's? The transcript hides other system lines. */

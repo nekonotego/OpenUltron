@@ -2213,13 +2213,7 @@ async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, A
         body.extend(chunk)
 
     pcm = np.frombuffer(bytes(body[: len(body) // 2 * 2]), np.int16).astype(np.float32)
-    clip = (
-        np.interp(  # resample to 16 kHz
-            np.arange(0, len(pcm), rate / voice_id.SR), np.arange(len(pcm)), pcm / 32768
-        ).astype(np.float32)
-        if len(pcm)
-        else np.zeros(0, np.float32)
-    )
+    clip = voice_id.to_16k(pcm / 32768, rate)
     try:
         score = await asyncio.to_thread(voice_id.score, clip)
     except Exception:  # a broken model must never make Ultron deaf
@@ -2234,8 +2228,14 @@ async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, A
         )
         return {"owner": False, "score": None, "too_short": True}
     owner = score is None or score >= voice_id.THRESHOLD
-    logger.info(
-        "Voice check %.1f s: score %s, owner %s", len(clip) / voice_id.SR, score, owner
+    # A turned-away voice is logged where it can be seen (the server log shows
+    # warnings only): owner scores just under the line mean the line needs moving.
+    (logger.info if owner else logger.warning)(
+        "Voice check %.1f s: score %s (line %.2f), owner %s",
+        len(clip) / voice_id.SR,
+        None if score is None else round(score, 3),
+        voice_id.THRESHOLD,
+        owner,
     )
     return {"owner": owner, "score": score}
 
