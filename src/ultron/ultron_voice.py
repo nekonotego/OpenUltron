@@ -96,15 +96,15 @@ def _elevenlabs(text: str, code: str) -> tuple[np.ndarray, int] | None:
         return None
     import httpx
 
+    model = os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+    body = {"text": text, "model_id": model}
+    if "multilingual_v2" not in model:  # v2 rejects/ignores language_code
+        body["language_code"] = code
     r = httpx.post(
         f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
         params={"output_format": "pcm_24000"},  # raw 16-bit mono: nothing to decode
         headers={"xi-api-key": key},
-        json={
-            "text": text,
-            "model_id": os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2"),
-            "language_code": code,
-        },
+        json=body,
         timeout=15,
     )
     r.raise_for_status()

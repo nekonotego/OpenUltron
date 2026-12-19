@@ -328,3 +328,102 @@ def test_keyword_wake_hears_ultron(tmp_path):
     pcm = (x * 32767).astype(np.int16)
     hits = [w.accept(pcm[i : i + 1280]) for i in range(0, len(pcm) - 1279, 1280)]
     assert any(hits)
+
+
+# -- found in the adversarial review --------------------------------------------------
+
+
+def test_ultrons_own_short_sentence_is_echo():
+    from ultron.ultron_desktop import is_echo
+
+    assert is_echo("好的。", ["好的。"]) and is_echo("Yes", ["Yes."])
+    assert not is_echo("好的", ["我要关闭计算器，确定吗？"])
+
+
+def test_ultron_saying_its_name_does_not_wake_itself():
+    import time
+
+    from ultron.ultron_desktop import Ears
+
+    class M:
+        speaking = True
+        last_spoke = time.time()
+        said = [(time.time(), "I am Ultron, an Artificial Intelligence.")]
+
+    assert Ears._own_name(M)
+    M.said = [(time.time(), "The weather is sunny.")]
+    assert not Ears._own_name(M)
+    M.speaking, M.last_spoke = False, time.time() - 5
+    M.said = [(time.time() - 5, "I am Ultron.")]
+    assert not Ears._own_name(M)  # finished talking a while ago: you can call it
+
+
+def test_daijoubu_is_not_a_yes():
+    assert not _YES.match("大丈夫") and not _YES.match("大丈夫です")
+
+
+def test_elevenlabs_v2_gets_no_language_code(monkeypatch):
+    import httpx
+
+    from ultron import ultron_voice as v
+
+    sent = {}
+
+    def post(url, **kw):
+        sent.update(kw["json"])
+        return httpx.Response(
+            200, content=b"\x00\x00" * 10, request=httpx.Request("POST", url)
+        )
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    monkeypatch.setenv("ELEVENLABS_VOICE", "voice")
+    monkeypatch.setattr(httpx, "post", post)
+    v._elevenlabs("你好", "zh")
+    assert "language_code" not in sent
+    monkeypatch.setenv("ELEVENLABS_MODEL", "eleven_flash_v2_5")
+    v._elevenlabs("你好", "zh")
+    assert sent["language_code"] == "zh"
+
+
+def test_model_archive_must_match_its_checksum(monkeypatch, tmp_path):
+    import httpx
+    import pytest
+
+    from ultron import wake_kws
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_bytes(self):
+            yield b"not the real archive"
+
+    monkeypatch.setattr(httpx, "stream", lambda *a, **k: Stream())
+    with pytest.raises(ValueError, match="checksum"):
+        wake_kws.download("en", tmp_path)
+    assert not list(tmp_path.glob("*.tar.bz2"))  # nothing tampered is left behind
+
+
+def test_unsafe_archive_paths_are_refused(tmp_path):
+    import io
+    import tarfile
+
+    import pytest
+
+    from ultron.wake_kws import _safe_extract
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        info = tarfile.TarInfo("../evil.txt")
+        info.size = 1
+        tar.addfile(info, io.BytesIO(b"x"))
+    buf.seek(0)
+    with tarfile.open(fileobj=buf) as tar, pytest.raises(ValueError):
+        _safe_extract(tar, tmp_path)
+    assert not (tmp_path.parent / "evil.txt").exists()

@@ -75,7 +75,7 @@ _ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|
 _WAKE_PREFIX = re.compile(
     r"^\W*(?:(hey|hi|he|okay|ok|oye|hola)?\W*"
     + _ULTRON
-    + r"\b|(嘿|喂)?\W*"
+    + r"\b|(嘿|喂|你好)?\W*"
     + lang.WAKE_ZH
     + r")\W*",
     re.I,
@@ -432,8 +432,16 @@ def has_words(text: str) -> bool:
     return bool(re.search(r"[^\W_]", text))
 
 
+def _plain(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text.lower())
+
+
 def is_echo(heard: str, said: list[str]) -> bool:
-    """Most of what was heard is words Ultron just spoke."""
+    """Most of what was heard is words Ultron just spoke, or it is one of Ultron's own
+    sentences word for word. The second catches short ones ("好的。", "Yes.") that are
+    too short to compare by words, and that would otherwise approve a held action."""
+    if _plain(heard) and any(_plain(heard) == _plain(t) for t in said):
+        return True
     words, spoken = _words(heard), set(_words(" ".join(said)))
     return len(words) >= 2 and sum(w in spoken for w in words) >= 0.7 * len(words)
 
@@ -677,6 +685,15 @@ class Ears:
         if self.kws is not None:
             self.kws.start()
 
+    @staticmethod
+    def _own_name(mouth) -> bool:
+        """Ultron is (or just was) saying "Ultron"/"奥创" itself. Echo cancelling removes
+        most of it, but without it the keyword spotter would wake on Ultron's own voice."""
+        if not (mouth.speaking or time.time() - mouth.last_spoke < 1.0):
+            return False
+        recent = [t for at, t in mouth.said if time.time() - at < 15]
+        return any(_WAKE_ANY.search(t) for t in recent)
+
     def _read(self, stream) -> np.ndarray:
         """80 ms of mic audio with Ultron's own voice taken out (when AEC is on)."""
         return self.app.mouth.aec.process(stream.read(CHUNK)[0][:, 0])
@@ -768,6 +785,9 @@ class Ears:
                 continue
             recent.append(chunk)
             word = self.kws.accept(chunk) if self.kws is not None else None
+            if word and self._own_name(mouth):
+                log.info("Wake word ignored: Ultron just said its own name")
+                word = None
             if word:
                 said = np.concatenate(list(recent)).astype(np.float32) / 32768.0
                 log.info("Wake word (keyword): %s", word)

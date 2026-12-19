@@ -14,6 +14,7 @@ Whisper wake check. ULTRON_WAKE=whisper turns this off.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import tarfile
@@ -28,6 +29,11 @@ RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models"
 MODELS = {
     "en": "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
     "zh": "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01",
+}
+# The archives as published; a download that doesn't match is thrown away unused.
+SHA256 = {
+    "en": "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a",
+    "zh": "b2f7c89690dc8ce4c6ed6afeab7cd800c36ad1421fb6b6302b4a4b194cf7f35f",
 }
 # Tokens worked out with sherpa_onnx.text2token (bpe / ppinyin), so no sentencepiece
 # or pypinyin at runtime. A label after @ may not contain spaces.
@@ -82,6 +88,7 @@ def download(code: str, root: Path | None = None) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     archive = root / f"{name}.tar.bz2"
     log.info("Downloading wake word model %s", name)
+    digest = hashlib.sha256()
     with httpx.stream(
         "GET", f"{RELEASES}/{name}.tar.bz2", follow_redirects=True, timeout=120
     ) as r:
@@ -89,10 +96,28 @@ def download(code: str, root: Path | None = None) -> Path:
         with archive.open("wb") as f:
             for part in r.iter_bytes():
                 f.write(part)
+                digest.update(part)
+    if digest.hexdigest() != SHA256[code]:
+        archive.unlink(missing_ok=True)
+        raise ValueError(f"{name}: checksum mismatch, not using it")
     with tarfile.open(archive, "r:bz2") as tar:
-        tar.extractall(root, filter="data")  # no paths outside root, no links out
+        _safe_extract(tar, root)
     archive.unlink(missing_ok=True)
     return target
+
+
+def _safe_extract(tar: tarfile.TarFile, root: Path) -> None:
+    """Regular files and folders only, all inside root (also on Python < 3.11.4,
+    which has no extractall(filter=...))."""
+    base = root.resolve()
+    for member in tar.getmembers():
+        dest = (root / member.name).resolve()
+        if not (member.isfile() or member.isdir()) or not dest.is_relative_to(base):
+            raise ValueError(f"unsafe path in archive: {member.name}")
+    try:
+        tar.extractall(root, filter="data")
+    except TypeError:  # old Python: members were checked above
+        tar.extractall(root)
 
 
 class KeywordWake:

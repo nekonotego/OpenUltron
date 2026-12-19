@@ -152,7 +152,7 @@ _ZH_YES = (
 )
 _JA_YES = (
     r"(はい|うん|ええ|お願い(します)?|送って(ください)?"
-    r"|どうぞ|オッケー|いいよ|大丈夫)"
+    r"|どうぞ|オッケー|いいよ)"  # not 大丈夫: it often means "no thanks"
 )
 _ES_YES = (
     r"(s[ií]|s[ií],? s[ií]|claro|vale|de acuerdo|adelante|hazlo|h[aá]galo|confirmo"
