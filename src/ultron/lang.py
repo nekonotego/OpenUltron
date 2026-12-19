@@ -141,7 +141,7 @@ SENTENCE = re.compile(r"^([\s\S]*?(?:[.!?…।](?=\s)|[。！？；]))\s*")
 # -- wake word ---------------------------------------------------------------------
 
 # How Whisper writes "Ultron" in Chinese ("奥创" is the Marvel name) and Japanese.
-WAKE_ZH = r"(奥创|奧創|澳创|奥川|奥窗|ウルトロン|ウルトラン)"
+WAKE_ZH = r"(奥创|奧創|澳创|傲创|奥川|奥窗|ウルトロン|ウルトラン)"
 
 
 # -- approvals: only a clear, whole-message yes runs a held action -----------------
@@ -254,6 +254,10 @@ _MENU = {
         "Start with Windows": "开机启动",
         "Pilot mode (I drive the PC)": "Pilot 模式（由我操作电脑）",
         "Quit Ultron": "退出 Ultron",
+        "Dictation (Ctrl+Alt+Space)": "语音输入（Ctrl+Alt+空格）",
+        "Voice samples": "录音样本",
+        "Save voice samples": "保存录音样本",
+        "Re-check voice samples": "用样本重新检查",
     },
     "ja": {
         "Open Ultron": "Ultron を開く",
@@ -264,6 +268,10 @@ _MENU = {
         "Start with Windows": "Windows と同時に起動",
         "Pilot mode (I drive the PC)": "パイロットモード（PC を操作）",
         "Quit Ultron": "Ultron を終了",
+        "Dictation (Ctrl+Alt+Space)": "音声入力（Ctrl+Alt+Space）",
+        "Voice samples": "録音サンプル",
+        "Save voice samples": "録音サンプルを保存",
+        "Re-check voice samples": "サンプルで再チェック",
     },
     "es": {
         "Open Ultron": "Abrir Ultron",
@@ -274,6 +282,10 @@ _MENU = {
         "Start with Windows": "Iniciar con Windows",
         "Pilot mode (I drive the PC)": "Modo piloto (yo manejo el PC)",
         "Quit Ultron": "Salir de Ultron",
+        "Dictation (Ctrl+Alt+Space)": "Dictado (Ctrl+Alt+Espacio)",
+        "Voice samples": "Muestras de voz",
+        "Save voice samples": "Guardar muestras de voz",
+        "Re-check voice samples": "Revisar con las muestras",
     },
 }
 

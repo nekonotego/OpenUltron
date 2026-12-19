@@ -194,7 +194,7 @@ class KeywordWake:
         silence stays quiet."""
         peak = float(np.max(np.abs(x))) if len(x) else 0.0
         self._peak = max(peak, getattr(self, "_peak", 0.0) * 0.995)
-        gain = min(20.0, max(1.0, 0.5 / max(self._peak, 1e-4)))
+        gain = min(12.0, max(1.0, 0.3 / max(self._peak, 1e-4)))
         return np.clip(x * gain, -1.0, 1.0)
 
     def accept(self, chunk: np.ndarray) -> str | None:
@@ -216,3 +216,109 @@ class KeywordWake:
                         hit = hit or word
                         spotter.reset_stream(stream)  # don't fire twice on one word
         return hit
+
+
+# -- the spotter in its own process -------------------------------------------------
+#
+# sherpa-onnx brings its own onnxruntime.dll, and Ultron's voice ID uses the pip
+# onnxruntime: two different DLLs with one name. Windows loads a DLL name once per
+# process, so one library ends up calling the other's build. Found live: Ultron
+# died with 0xc0000005 (access violation). So the spotter runs in a child process
+# (pythonw: no window) and only audio goes across.
+
+
+def _worker(conn, root: str, languages: list[str], download_missing: bool, env: dict):
+    os.environ.update(env)
+    try:
+        wake = KeywordWake(Path(root), tuple(languages))
+        wake._load(download_missing)
+        conn.send(("ready", wake.ready))
+    except Exception as exc:  # report, then let the parent fall back to Whisper
+        conn.send(("error", f"{type(exc).__name__}: {exc}"))
+        return
+    while True:
+        try:
+            data = conn.recv_bytes()
+        except (EOFError, OSError):  # Ultron exited (even via os._exit): stop too
+            return
+        if not data:
+            return
+        hit = wake.accept(np.frombuffer(data, dtype=np.int16))
+        if hit:
+            conn.send(("hit", hit))
+
+
+class KeywordWakeProcess:
+    """Same use as KeywordWake (start, ready, accept), with sherpa-onnx kept in a
+    child process. A hit arrives one chunk (80 ms) late; nothing is lost."""
+
+    def __init__(
+        self, root: Path | None = None, languages: tuple[str, ...] = ("en", "zh")
+    ):
+        self.root = root or models_dir()
+        self.languages = languages
+        self.ready = False
+        self._conn = None
+        self._proc = None
+
+    def start(self, download_missing: bool = True) -> None:
+        import multiprocessing
+
+        ctx = multiprocessing.get_context("spawn")
+        self._conn, child = ctx.Pipe()
+        env = {k: v for k, v in os.environ.items() if k.startswith("ULTRON_KWS")}
+        self._proc = ctx.Process(
+            target=_worker,
+            args=(child, str(self.root), list(self.languages), download_missing, env),
+            daemon=True,
+            name="ultron-kws",
+        )
+        self._proc.start()
+
+    def _drain(self) -> str | None:
+        hit = None
+        try:
+            while self._conn.poll():
+                kind, value = self._conn.recv()
+                if kind == "ready":
+                    self.ready = bool(value)
+                    log.info("Keyword wake word %s", "on" if self.ready else "off")
+                elif kind == "error":
+                    log.warning(
+                        "Keyword wake word unavailable (%s); using Whisper", value
+                    )
+                elif kind == "hit":
+                    hit = hit or value
+        except (EOFError, OSError):
+            self._stop("the wake word process ended")
+        return hit
+
+    def _stop(self, why: str) -> None:
+        if self.ready:
+            log.warning("Keyword wake word off: %s; using Whisper", why)
+        self.ready = False
+        self._conn = None
+
+    def accept(self, chunk: np.ndarray) -> str | None:
+        if self._conn is None:
+            return None
+        hit = self._drain()
+        if self._proc is not None and not self._proc.is_alive():
+            self._stop(f"process exited ({self._proc.exitcode})")
+            return hit
+        if self.ready and self._conn is not None:
+            try:
+                self._conn.send_bytes(
+                    np.ascontiguousarray(chunk, dtype=np.int16).tobytes()
+                )
+            except (BrokenPipeError, OSError):
+                self._stop("lost the wake word process")
+        return hit
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.send_bytes(b"")
+            except OSError:
+                pass
+        self._conn = None

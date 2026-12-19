@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import collections
 import ctypes
+import functools
 import json
 import logging
 import os
@@ -37,7 +38,7 @@ from urllib.parse import urlparse
 import httpx
 import numpy as np
 
-from ultron import lang, voice_id
+from ultron import addressed, dictation, lang, samples, voice_id
 from ultron.core.paths import get_config_dir
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +63,7 @@ _DEFAULTS = {
     "wake_threshold": 0.5,
     "follow_up_s": 8,
     "pause_s": 1.1,
+    "save_samples": False,
 }
 _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
@@ -92,17 +94,70 @@ def _wake_model() -> str:  # read late: cloud-keys.env is loaded after import
     return os.environ.get("ULTRON_WAKE_MODEL", default)
 
 
-def _stt_device() -> str:
-    """cuda when an NVIDIA GPU is there (ULTRON_STT_DEVICE=auto, the default), else cpu."""
-    want = os.environ.get("ULTRON_STT_DEVICE", "auto").strip().lower() or "auto"
-    if want != "auto":
-        return want
+@functools.lru_cache(maxsize=1)
+def _vram_mb() -> tuple[int, int] | None:
+    """(total, free) MB on the first NVIDIA GPU, read once at start; None if unknown.
+    nvidia-smi runs with no window."""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=memory.total,memory.free",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+        total, free = (int(float(x)) for x in out.splitlines()[0].split(","))
+        return total, free
+    except Exception:
+        return None
+
+
+# Speech model by free GPU memory at start (UE5 or a game may be holding most of it).
+# large-v3-turbo in int8_float16 needs about 1 GB plus working room.
+_TURBO_FREE_MB = 2500
+_GPU_FREE_MB = 900  # below this even "small" would fight the other app: use the CPU
+
+
+@functools.lru_cache(maxsize=1)
+def _auto_stt() -> tuple[str, str]:
+    """(device, model) for ULTRON_STT_DEVICE=auto and no ULTRON_DESKTOP_STT."""
     try:
         import ctranslate2
 
-        return "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+        gpus = ctranslate2.get_cuda_device_count()
     except Exception:
-        return "cpu"
+        gpus = 0
+    if not gpus:
+        choice, why = ("cpu", "small"), "no NVIDIA GPU"
+    else:
+        mem = _vram_mb()
+        if mem is None:
+            choice, why = ("cuda", "large-v3-turbo"), "GPU memory unknown"
+        else:
+            total, free = mem
+            why = f"GPU {free} MB free of {total} MB"
+            if free >= _TURBO_FREE_MB:
+                choice = ("cuda", "large-v3-turbo")
+            elif free >= _GPU_FREE_MB:
+                choice = ("cuda", "small")
+            else:
+                choice = ("cpu", "small")
+    log.info("Speech model: %s on %s (%s)", choice[1], choice[0], why)
+    return choice
+
+
+def _stt_device() -> str:
+    """cuda or cpu (ULTRON_STT_DEVICE=auto, the default, decides by GPU memory)."""
+    want = os.environ.get("ULTRON_STT_DEVICE", "auto").strip().lower() or "auto"
+    if want != "auto":
+        return want
+    return _auto_stt()[0]
 
 
 def _stt_model() -> str:
@@ -110,17 +165,34 @@ def _stt_model() -> str:
     a CPU. English-only mode keeps upstream's base.en."""
     if not lang.multilingual():
         return os.environ.get("ULTRON_DESKTOP_STT", "base.en")
-    default = "large-v3-turbo" if _stt_device() == "cuda" else "small"
-    return os.environ.get("ULTRON_DESKTOP_STT", default)
+    chosen = os.environ.get("ULTRON_DESKTOP_STT", "").strip()
+    if chosen:
+        return chosen
+    if os.environ.get("ULTRON_STT_DEVICE", "auto").strip().lower() in ("", "auto"):
+        return _auto_stt()[1]
+    return "large-v3-turbo" if _stt_device() == "cuda" else "small"
 
 
 # Below this mean log-probability Whisper is guessing: Ultron asks you to repeat
 # instead of acting on a guess (-1.0 is Whisper's own "this failed" line).
-def _min_logprob() -> float:
-    try:
-        return float(os.environ.get("ULTRON_STT_MIN_LOGPROB", "-0.9"))
-    except ValueError:
-        return -0.9
+def _min_logprob(code: str | None = None) -> float:
+    """Per language: ULTRON_STT_MIN_LOGPROB_ZH (etc.) > the line the sample re-check
+    worked out (stt-thresholds.json) > ULTRON_STT_MIN_LOGPROB > -0.9."""
+    for name in ([f"ULTRON_STT_MIN_LOGPROB_{code.upper()}"] if code else []) + [None]:
+        if name is None:
+            if code and code in samples.read_thresholds():
+                return samples.read_thresholds()[code]
+            name = "ULTRON_STT_MIN_LOGPROB"
+        raw = os.environ.get(name, "").strip()
+        if raw:
+            try:
+                return float(raw)
+            except ValueError:
+                pass
+    return -0.9
+
+
+_DLL_DIRS: list = []
 
 
 def _add_cuda_dlls() -> list[str]:
@@ -133,8 +205,8 @@ def _add_cuda_dlls() -> list[str]:
         for bin_dir in sorted(Path(root).glob("nvidia/*/bin")):
             found.append(str(bin_dir))
             if hasattr(os, "add_dll_directory"):
-                try:
-                    os.add_dll_directory(str(bin_dir))
+                try:  # keep the handle: closing it would remove the folder again
+                    _DLL_DIRS.append(os.add_dll_directory(str(bin_dir)))
                 except OSError:
                     pass
     if found:
@@ -176,7 +248,7 @@ class Heard:
     @property
     def confident(self) -> bool:
         # A compression ratio over 2.4 is Whisper looping on itself.
-        return self.logprob >= _min_logprob() and self.ratio <= 2.4
+        return self.logprob >= _min_logprob(self.lang) and self.ratio <= 2.4
 
 
 def transcribe(stt, audio: np.ndarray, model: str) -> Heard:
@@ -744,20 +816,22 @@ class BufferedMic:
                 self.error = exc
                 self.q.put(None)
                 return
+            item = (data.copy(), time.monotonic())  # when it was captured, for AEC
             try:
-                self.q.put_nowait(data.copy())
+                self.q.put_nowait(item)
             except queue.Full:  # a minute behind: drop the oldest, keep listening
                 try:
                     self.q.get_nowait()
                 except queue.Empty:
                     pass
-                self.q.put_nowait(data.copy())
+                self.q.put_nowait(item)
 
     def read(self, frames: int = CHUNK):
         item = self.q.get(timeout=5)
         if item is None:
             raise self.error or RuntimeError("microphone stopped")
-        return item, False
+        data, self.last_captured = item
+        return data, False
 
     def close(self) -> None:
         """Stop reading before the stream is closed under it."""
@@ -773,7 +847,7 @@ class Ears:
         # the background; the Whisper check below keeps working either way.
         from ultron import wake_kws
 
-        self.kws = wake_kws.KeywordWake() if wake_kws.enabled() else None
+        self.kws = wake_kws.KeywordWakeProcess() if wake_kws.enabled() else None
         if self.kws is not None:
             self.kws.start()
 
@@ -788,7 +862,8 @@ class Ears:
 
     def _read(self, stream) -> np.ndarray:
         """80 ms of mic audio with Ultron's own voice taken out (when AEC is on)."""
-        return self.app.mouth.aec.process(stream.read(CHUNK)[0][:, 0])
+        data = stream.read(CHUNK)[0][:, 0]
+        return self.app.mouth.aec.process(data, getattr(stream, "last_captured", None))
 
     def _models(self):
         from faster_whisper import WhisperModel
@@ -824,6 +899,7 @@ class Ears:
         import sounddevice as sd
 
         wake, stt = self._models()
+        self.stt = stt
         log.info("Ears ready")
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
@@ -875,6 +951,9 @@ class Ears:
                 self.app.set_state("paused")
                 continue
             recent.append(chunk)
+            if self.app.dictating:
+                noise = self._dictate(stream, stt, chunk, pre, noise)
+                continue
             word = self.kws.accept(chunk) if self.kws is not None else None
             if word and self._own_name(mouth):
                 log.info("Wake word ignored: Ultron just said its own name")
@@ -882,6 +961,8 @@ class Ears:
             if word:
                 said = np.concatenate(list(recent)).astype(np.float32) / 32768.0
                 log.info("Wake word (keyword): %s", word)
+                if s.get("save_samples"):
+                    samples.save_burst(said, f"[keyword] {word}", True)
                 if voice_id.is_owner(said):
                     mouth.stop()
                     self.app.set_state("hearing")
@@ -904,7 +985,9 @@ class Ears:
             loud = level > max(noise * (over if echoing else 3), 500)
             if follow and loud:
                 self.app.set_state("hearing")
-                self._hear(stream, stt, [*pre, chunk], noise, wake_word=False)
+                self._hear(
+                    stream, stt, [*pre, chunk], noise, wake_word=False, follow=True
+                )
                 pre.clear()
             elif loud:
                 frames, quiet, peak = [chunk], 0, level
@@ -929,6 +1012,8 @@ class Ears:
                 frames = [*pre, *frames]
                 pre.clear()
                 heard = self.burst_text(wake, audio)
+                if s.get("save_samples"):
+                    samples.save_burst(audio, heard, bool(_WAKE_ANY.search(heard)))
                 if _WAKE_ANY.search(heard) and voice_id.is_owner(audio):
                     mouth.stop()
                     self.app.set_state("hearing")
@@ -952,11 +1037,12 @@ class Ears:
                     "speaking" if mouth.speaking else "follow" if follow else "idle"
                 )
 
-    def _hear(self, stream, stt, frames, noise, wake_word: bool) -> None:
+    def _record(self, stream, frames, noise, limit_s: float = 20):
+        """Keep reading until a pause; None if nobody spoke within 5 s."""
         s = self.app.s
         start = last_voice = time.time()
         voiced = bool(frames)
-        while time.time() - start < 20:
+        while time.time() - start < limit_s:
             chunk = self._read(stream)
             frames.append(chunk)
             if float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) > max(
@@ -966,12 +1052,53 @@ class Ears:
             if voiced and time.time() - last_voice > s["pause_s"]:
                 break
             if not voiced and time.time() - start > 5:
-                self.app.set_state("idle")
-                if wake_word:
-                    self.app.mouth.say(lang.ack())
-                    self.app.conversing = True
-                return
-        audio = np.concatenate(frames).astype(np.float32) / 32768.0
+                return None
+        return np.concatenate(frames).astype(np.float32) / 32768.0
+
+    def _dictate(self, stream, stt, chunk, pre, noise: float) -> float:
+        """Dictation on: type what you say where your cursor is; no answers."""
+        level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+        if level <= max(noise * 3, 500):
+            pre.append(chunk)
+            self.app.set_state("dictating")
+            if time.time() - self.app.dictating > 60:  # a minute of silence: off
+                self.app.toggle_dictation()
+            return noise * 0.98 + level * 0.02
+        self.app.set_state("hearing")
+        audio = self._record(stream, [*pre, chunk], noise, limit_s=30)
+        pre.clear()
+        if audio is None:
+            return noise
+        heard = transcribe(stt, audio, _stt_model())
+        text = heard.text.strip()
+        log.info(
+            "Dictated [%s, logprob %.2f]: %s", heard.lang, heard.logprob, text[:200]
+        )
+        if self.app.s.get("save_samples"):
+            samples.save(audio, heard, {"model": _stt_model(), "dictation": True})
+        if (
+            not text
+            or _HALLUCINATION.match(text)
+            or lang.HALLUCINATION_INTL.match(text)
+            or not voice_id.is_owner(audio)
+        ):
+            return noise
+        typed = dictation.clean(text, self.app.dictated_latin)
+        if dictation.type_text(typed):
+            self.app.dictated_latin = bool(re.search(r"[A-Za-z0-9.,!?]$", typed))
+        self.app.dictating = time.time() if self.app.dictating else 0
+        return noise
+
+    def _hear(
+        self, stream, stt, frames, noise, wake_word: bool, follow: bool = False
+    ) -> None:
+        audio = self._record(stream, frames, noise)
+        if audio is None:
+            self.app.set_state("idle")
+            if wake_word:
+                self.app.mouth.say(lang.ack())
+                self.app.conversing = True
+            return
         self.app.set_state("thinking")
         heard = transcribe(stt, audio, _stt_model())
         text = _WAKE_PREFIX.sub("", heard.text).strip()
@@ -982,6 +1109,12 @@ class Ears:
             heard.logprob,
             text[:200],
         )
+        if self.app.s.get("save_samples"):
+            samples.save(
+                audio,
+                heard,
+                {"model": _stt_model(), "wake_word": wake_word, "follow": follow},
+            )
         if (
             not text
             or _HALLUCINATION.match(text)
@@ -1012,6 +1145,17 @@ class Ears:
             self.app.mouth.say(lang.not_heard(heard.lang))
             self.app.conversing = True  # answer without the wake word
             return
+        if follow:
+            context = [t for _, t in list(self.app.mouth.said)[-3:]] + [
+                m["content"]
+                for m in self.app.brain.history[-2:]
+                if m.get("role") == "user"
+            ]
+            if not addressed.for_ultron(text, context, API):
+                log.info("Ignored: not said to Ultron")
+                self.app.conversing = False
+                self.app.set_state("idle")
+                return
         self.app.conversing = True
         threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
 
@@ -1365,6 +1509,7 @@ class UltronApp:
         "paused": (110, 110, 110),
         "error": (180, 0, 200),
         "starting": (110, 110, 110),
+        "dictating": (40, 160, 255),
     }
     TIPS = {
         "idle": 'Ultron: say "Ultron"',
@@ -1375,6 +1520,7 @@ class UltronApp:
         "paused": "Ultron: microphone off",
         "error": "Ultron: microphone problem (see desktop.log)",
         "starting": "Ultron: starting up",
+        "dictating": "Ultron: dictation on (Ctrl+Alt+Space to stop)",
     }
 
     def __init__(self):
@@ -1387,6 +1533,8 @@ class UltronApp:
         self.pilot = ""  # Pilot mode's status while it is on ("" = off)
         self.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
         self.conversing = False
+        self.dictating = 0.0  # when dictation last heard you (0 = off)
+        self.dictated_latin = False
         self.state = ""
         self.icon = None
         self.done = False
@@ -1459,6 +1607,42 @@ class UltronApp:
         except Exception:
             log.warning("Couldn't switch Pilot mode", exc_info=True)
 
+    def toggle_dictation(self) -> None:
+        """Ctrl+Alt+Space / tray: speak instead of typing, on or off."""
+        self.dictating = 0.0 if self.dictating else time.time()
+        self.dictated_latin = False
+        if self.dictating:
+            self.mouth.stop()
+            self.conversing = False
+        log.info("Dictation %s", "on" if self.dictating else "off")
+        try:
+            import winsound
+
+            winsound.Beep(880 if self.dictating else 440, 120)
+        except Exception:
+            pass
+        self.set_state("dictating" if self.dictating else "idle")
+
+    def recheck_samples(self) -> None:
+        """Run the saved voice samples through the current model; open the report."""
+        stt = getattr(self.ears, "stt", None)
+        if stt is None:
+            self.mouth.say(lang.ack())
+            return
+
+        def run() -> None:
+            try:
+                report = samples.evaluate(
+                    lambda a: transcribe(stt, a, _stt_model()), current=_min_logprob
+                )
+                log.info("Voice sample re-check written: %s", report)
+                if hasattr(os, "startfile"):
+                    os.startfile(report)  # noqa: S606 - our own report file
+            except Exception:
+                log.warning("Voice sample re-check failed", exc_info=True)
+
+        threading.Thread(target=run, name="ultron-recheck", daemon=True).start()
+
     def _toggle(self, key: str):
         def fn(_icon, _item):
             self.s[key] = not self.s[key]
@@ -1506,7 +1690,26 @@ class UltronApp:
                 self._toggle("private_voice"),
                 checked=lambda _i: self.s["private_voice"],
             ),
+            Item(
+                lang.menu("Dictation (Ctrl+Alt+Space)"),
+                lambda *_: self.toggle_dictation(),
+                checked=lambda _i: bool(self.dictating),
+            ),
             Item(lang.menu("Microphone"), pystray.Menu(*mics)),
+            Item(
+                lang.menu("Voice samples"),
+                pystray.Menu(
+                    Item(
+                        lang.menu("Save voice samples"),
+                        self._toggle("save_samples"),
+                        checked=lambda _i: bool(self.s.get("save_samples")),
+                    ),
+                    Item(
+                        lang.menu("Re-check voice samples"),
+                        lambda *_: self.recheck_samples(),
+                    ),
+                ),
+            ),
             Item(
                 lang.menu("Start with Windows"),
                 lambda *_: set_autostart(not autostart_on()),
@@ -1550,6 +1753,7 @@ class UltronApp:
             self.menu(),
         )
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
+        dictation.start_hotkey(self.toggle_dictation)
         self.icon.run_detached()  # tray runs in the background; the widget needs the main thread
         Widget(self).run()
 

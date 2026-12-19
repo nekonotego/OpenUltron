@@ -499,7 +499,10 @@ def test_keyword_gain_lifts_a_quiet_mic():
 
     w = KeywordWake.__new__(KeywordWake)
     quiet = (np.sin(np.arange(1280) / 5) * 0.03).astype(np.float32)
-    assert np.max(np.abs(w._gain(quiet))) > 0.4
+    assert 0.25 < np.max(np.abs(w._gain(quiet))) <= 0.31  # lifted to ~0.3
+    loud_fan = (np.sin(np.arange(1280) / 5) * 0.01).astype(np.float32)
+    w3 = KeywordWake.__new__(KeywordWake)
+    assert np.max(np.abs(w3._gain(loud_fan))) <= 0.121  # at most 12x: fan hum stays low
     silence = np.full(1280, 1e-5, np.float32)
     w2 = KeywordWake.__new__(KeywordWake)
     assert np.max(np.abs(w2._gain(silence))) < 1e-3  # capped: silence stays silent

@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 
 import numpy as np
 
@@ -45,6 +46,7 @@ class EchoCanceller:
         self._rtc = None
         self._far = np.zeros(0, np.int16)
         self._cursor = 0
+        self._segments: list[tuple[float, np.ndarray]] = []  # (start time, audio)
         self._lock = threading.Lock()
         self._failures = 0
         if os.environ.get("ULTRON_AEC", "1").strip().lower() in (
@@ -72,7 +74,7 @@ class EchoCanceller:
         except Exception as exc:  # no wheel, no native lib: just pass through
             log.warning("Echo cancelling unavailable (%s); mic passes through", exc)
 
-    def play(self, audio: np.ndarray, sr: int) -> None:
+    def play(self, audio: np.ndarray, sr: int, at: float | None = None) -> None:
         """Ultron is about to play this: it becomes the far-end reference."""
         if not self.active:
             return
@@ -85,12 +87,33 @@ class EchoCanceller:
             rest = self._far[self._cursor :]
             self._far = np.concatenate([rest, far]) if len(rest) else far
             self._cursor = 0
+            # The same audio on the clock, for mic chunks that carry capture times.
+            now = time.monotonic() if at is None else at
+            self._segments = [
+                (t0, a) for t0, a in self._segments if t0 + len(a) / RATE > now - 5
+            ] + [(now, far)]
 
     def stop(self) -> None:
         """Playback was cut off: nothing more is coming out of the speakers."""
         with self._lock:
             self._far = np.zeros(0, np.int16)
             self._cursor = 0
+            now = time.monotonic()
+            self._segments = [
+                (t0, a[: max(0, int((now - t0) * RATE))]) for t0, a in self._segments
+            ]
+
+    def _far_at(self, t: float) -> np.ndarray:
+        """The 10 ms of Ultron's voice that was playing at monotonic time t."""
+        out = np.zeros(FRAME, np.int16)
+        with self._lock:
+            for t0, a in self._segments:
+                i = int(round((t - t0) * RATE))
+                if i + FRAME <= 0 or i >= len(a):
+                    continue
+                lo, hi = max(i, 0), min(i + FRAME, len(a))
+                out[lo - i : hi - i] = a[lo:hi]
+        return out
 
     def _next_far(self) -> np.ndarray:
         with self._lock:
@@ -102,15 +125,26 @@ class EchoCanceller:
             out = np.concatenate([out, np.zeros(FRAME - len(out), np.int16)])
         return out
 
-    def process(self, chunk: np.ndarray) -> np.ndarray:
-        """16 kHz int16 mic audio (whole 10 ms frames) -> the same, Ultron removed."""
+    def process(self, chunk: np.ndarray, captured: float | None = None) -> np.ndarray:
+        """16 kHz int16 mic audio (whole 10 ms frames) -> the same, Ultron removed.
+
+        `captured` is when the chunk's last sample was recorded (monotonic clock).
+        With it, the matching 10 ms of Ultron's voice is looked up by time, so mic
+        audio that waited in a queue still lines up. Found in review: without it,
+        a few seconds of backlog paired old mic audio with Ultron's current voice."""
         if not self.active or len(chunk) % FRAME:
             return chunk
         rtc = self._rtc
         out = np.empty_like(chunk, dtype=np.int16)
         try:
+            start = None if captured is None else captured - len(chunk) / RATE
             for i in range(0, len(chunk), FRAME):
-                far = rtc.AudioFrame(self._next_far().tobytes(), RATE, 1, FRAME)
+                ref = (
+                    self._next_far()
+                    if start is None
+                    else self._far_at(start + i / RATE)
+                )
+                far = rtc.AudioFrame(ref.tobytes(), RATE, 1, FRAME)
                 self._apm.process_reverse_stream(far)
                 near = rtc.AudioFrame(
                     np.ascontiguousarray(
