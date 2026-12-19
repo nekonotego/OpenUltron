@@ -105,7 +105,7 @@ _NO = re.compile(r"^\s*(no|nope|nah|cancel|stop|don'?t|mat|nahi|rehne do)\b", re
 
 
 class _Either:
-    """English/Hindi pattern or the Chinese/Japanese one (ultron.lang): same .match()."""
+    """English/Hindi pattern or the Chinese/Japanese/Spanish one (ultron.lang)."""
 
     def __init__(self, *patterns: re.Pattern[str]):
         self.patterns = patterns
@@ -114,8 +114,8 @@ class _Either:
         return next((m for p in self.patterns if (m := p.match(text))), None)
 
 
-_YES = _Either(_YES, lang.YES_CJK)
-_NO = _Either(_NO, lang.NO_CJK)
+_YES = _Either(_YES, lang.YES_INTL)
+_NO = _Either(_NO, lang.NO_INTL)
 _YES_AND = re.compile(
     r"^\s*(yes|yeah|yep|ok(ay)?|sure|go ahead|haan?)\b[\s,.!]*(.*)$", re.I
 )

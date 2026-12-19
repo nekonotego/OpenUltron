@@ -57,7 +57,7 @@ const KOKORO_VOICES = [
 type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'zh-CN' | 'ja-JP';
+  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'zh-CN' | 'ja-JP' | 'es-ES';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -142,6 +142,9 @@ function systemPrompt(s: Settings): string {
     s.lang === 'zh-CN'
       ? 'Reply in spoken Simplified Chinese (keep English product names in Latin letters) and call the user 先生. ' +
         'If the user speaks English or Japanese, reply in that language instead.'
+      : s.lang === 'es-ES'
+      ? 'Reply in spoken Spanish and call the user "señor". ' +
+        'If the user speaks English, Chinese or Japanese, reply in that language instead.'
       : s.lang === 'ja-JP'
       ? 'Reply in spoken Japanese (keep English product names in Latin letters). ' +
         'If the user speaks English or Chinese, reply in that language instead.'
@@ -784,6 +787,8 @@ export function UltronPage() {
           ? 'ja-JP'
           : /[\u4e00-\u9fff]/.test(text)
           ? 'zh-CN'
+          : s.lang === 'es-ES' || /[ñ¿¡áéíóú]/i.test(text)
+          ? 'es-ES'
           : '';
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
         if (onPhone()) return void speakNative(text, own || s.lang).catch(() => undefined).then(resolve);
@@ -1845,6 +1850,7 @@ export function UltronPage() {
                 <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
                 <option value="zh-CN">中文（普通话，奥创用中文回答）</option>
                 <option value="ja-JP">日本語（日本語で返事）</option>
+                <option value="es-ES">Español (Ultron responde en español)</option>
               </select>
             </label>
 

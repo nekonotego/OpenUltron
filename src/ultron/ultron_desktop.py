@@ -73,7 +73,7 @@ _STOP = re.compile(
 _ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
 # "奥创" has no word boundary before the Chinese that follows it, so it gets no \b.
 _WAKE_PREFIX = re.compile(
-    r"^\W*(?:(hey|hi|he|okay|ok)?\W*"
+    r"^\W*(?:(hey|hi|he|okay|ok|oye|hola)?\W*"
     + _ULTRON
     + r"\b|(嘿|喂)?\W*"
     + lang.WAKE_ZH
@@ -89,10 +89,83 @@ def _wake_model() -> str:  # read late: cloud-keys.env is loaded after import
     return os.environ.get("ULTRON_WAKE_MODEL", "tiny.en")
 
 
+def _stt_device() -> str:
+    """cuda when an NVIDIA GPU is there (ULTRON_STT_DEVICE=auto, the default), else cpu."""
+    want = os.environ.get("ULTRON_STT_DEVICE", "auto").strip().lower() or "auto"
+    if want != "auto":
+        return want
+    try:
+        import ctranslate2
+
+        return "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+    except Exception:
+        return "cpu"
+
+
 def _stt_model() -> str:
-    return os.environ.get(
-        "ULTRON_DESKTOP_STT", "small" if lang.multilingual() else "base.en"
+    """Accuracy first: large-v3-turbo on a GPU (~1 GB VRAM in int8_float16), small on
+    a CPU. English-only mode keeps upstream's base.en."""
+    if not lang.multilingual():
+        return os.environ.get("ULTRON_DESKTOP_STT", "base.en")
+    default = "large-v3-turbo" if _stt_device() == "cuda" else "small"
+    return os.environ.get("ULTRON_DESKTOP_STT", default)
+
+
+# Below this mean log-probability Whisper is guessing: Ultron asks you to repeat
+# instead of acting on a guess (-1.0 is Whisper's own "this failed" line).
+def _min_logprob() -> float:
+    try:
+        return float(os.environ.get("ULTRON_STT_MIN_LOGPROB", "-0.9"))
+    except ValueError:
+        return -0.9
+
+
+class Heard:
+    """One transcribed utterance: text, its language and whether Whisper was sure."""
+
+    def __init__(
+        self, text: str, code: str, logprob: float, ratio: float, share: float
+    ):
+        self.text, self.lang, self.logprob = text, code, logprob
+        self.ratio, self.share = ratio, share
+
+    @property
+    def confident(self) -> bool:
+        # A compression ratio over 2.4 is Whisper looping on itself.
+        return self.logprob >= _min_logprob() and self.ratio <= 2.4
+
+
+def transcribe(stt, audio: np.ndarray, model: str) -> Heard:
+    """Pick the language among yours first, then transcribe in it with that language's
+    hint. Auto-detect alone turns short Chinese into Cantonese or Korean now and then."""
+    code, share = _language(model), 1.0
+    if code is None:
+        try:
+            _, _, probs = stt.detect_language(audio=audio, vad_filter=True)
+        except Exception:
+            log.warning("Language detection failed", exc_info=True)
+            probs = []
+        code, share = lang.pick_language(probs) if probs else (lang.primary(), 0.0)
+    segs, _ = stt.transcribe(
+        audio,
+        language=code,
+        beam_size=5,
+        vad_filter=True,
+        condition_on_previous_text=False,
+        initial_prompt=lang.stt_hint(code) if lang.multilingual() else _STT_HINTS,
+        hotwords=os.environ.get("ULTRON_STT_HOTWORDS", "").strip() or None,
     )
+    segs = [seg for seg in segs if seg.text.strip()]
+    glue = "" if code in ("zh", "ja") else " "
+    text = glue.join(seg.text.strip() for seg in segs).strip()
+    weight = [max(seg.end - seg.start, 0.1) for seg in segs]
+    logprob = (
+        sum(seg.avg_logprob * w for seg, w in zip(segs, weight)) / sum(weight)
+        if segs
+        else -9.0
+    )
+    ratio = max((seg.compression_ratio for seg in segs), default=0.0)
+    return Heard(text, code, logprob, ratio, share)
 
 
 def _language(model: str) -> str | None:
@@ -355,6 +428,10 @@ def _words(text: str) -> list[str]:
     return lang.words(text)  # Latin words, plus character pairs for Chinese/Japanese
 
 
+def has_words(text: str) -> bool:
+    return bool(re.search(r"[^\W_]", text))
+
+
 def is_echo(heard: str, said: list[str]) -> bool:
     """Most of what was heard is words Ultron just spoke."""
     words, spoken = _words(heard), set(_words(" ".join(said)))
@@ -382,13 +459,18 @@ class Mouth:
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
         self._sapi = None
         from ultron import ultron_voice
+        from ultron.aec import EchoCanceller
+
+        # Ultron's own voice, removed from the mic (talk over it without headphones).
+        self.aec = EchoCanceller()
+        self.lang_hint: str | None = None  # the language you last spoke
 
         ultron_voice.warm()  # so the first reply isn't held up by scipy's import
         threading.Thread(target=self._synth, daemon=True, name="ultron-voice").start()
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
 
     def say(self, text: str) -> None:
-        if re.search(r"[a-z0-9]", text, re.I):
+        if has_words(text):  # any letter or digit, in any script (not just a-z)
             self.q.put((self.gen, text))
 
     def stop(self) -> None:
@@ -396,6 +478,7 @@ class Mouth:
 
         self.gen += 1
         sd.stop()
+        self.aec.stop()  # the speakers went quiet: nothing left to cancel
         if self._sapi is not None:
             try:
                 self._sapi.Speak("", 3)  # SVSFlagsAsync | SVSFPurgeBeforeSpeak
@@ -413,7 +496,9 @@ class Mouth:
     def _edge(self, text: str) -> np.ndarray | None:
         from ultron import ultron_voice
 
-        return ultron_voice.synth(text, self.s.get("voice") or None)
+        return ultron_voice.synth(
+            text, self.s.get("voice") or None, hint=self.lang_hint
+        )
 
     def _local(self, text: str, gen: int) -> None:
         import comtypes.client
@@ -455,6 +540,7 @@ class Mouth:
                 if gen == self.gen:
                     if audio is not None:
                         with AUDIO_LOCK:
+                            self.aec.play(*audio)
                             sd.play(*audio)
                             sd.wait()
                     else:
@@ -583,6 +669,17 @@ class Ears:
     def __init__(self, app: UltronApp):
         self.app = app
         self.restart = threading.Event()
+        # "Ultron" / "奥创" keyword spotter (sherpa-onnx, like py-xiaozhi). It loads in
+        # the background; the Whisper check below keeps working either way.
+        from ultron import wake_kws
+
+        self.kws = wake_kws.KeywordWake() if wake_kws.enabled() else None
+        if self.kws is not None:
+            self.kws.start()
+
+    def _read(self, stream) -> np.ndarray:
+        """80 ms of mic audio with Ultron's own voice taken out (when AEC is on)."""
+        return self.app.mouth.aec.process(stream.read(CHUNK)[0][:, 0])
 
     def _models(self):
         from faster_whisper import WhisperModel
@@ -597,11 +694,12 @@ class Ears:
         # Chinese needs a multilingual model: "small" on the CPU by default (base is too
         # weak for Chinese). With VRAM to spare: ULTRON_STT_DEVICE=cuda and
         # ULTRON_DESKTOP_STT=large-v3-turbo.
-        device = os.environ.get("ULTRON_STT_DEVICE", "cpu")
+        device = _stt_device()
+        log.info("Speech-to-text: %s on %s", _stt_model(), device)
         stt = WhisperModel(
             _stt_model(),
             device=device,
-            compute_type="int8" if device == "cpu" else "float16",
+            compute_type="int8" if device == "cpu" else "int8_float16",
         )
         return wake, stt
 
@@ -662,10 +760,24 @@ class Ears:
         # The 0.4 s before the trigger: the soft start of "Ul-tron" is under the
         # loudness bar, and Whisper hears nothing without it.
         pre: collections.deque = collections.deque(maxlen=5)
+        recent: collections.deque = collections.deque(maxlen=25)  # 2 s, for voice ID
         while not self.restart.is_set():
-            chunk = stream.read(CHUNK)[0][:, 0]
+            chunk = self._read(stream)
             if not s["listening"] or self.app.hud_listening:
                 self.app.set_state("paused")
+                continue
+            recent.append(chunk)
+            word = self.kws.accept(chunk) if self.kws is not None else None
+            if word:
+                said = np.concatenate(list(recent)).astype(np.float32) / 32768.0
+                log.info("Wake word (keyword): %s", word)
+                if voice_id.is_owner(said):
+                    mouth.stop()
+                    self.app.set_state("hearing")
+                    # Keep the last 0.8 s: "Ultron, open..." said in one breath.
+                    self._hear(stream, stt, list(recent)[-10:], noise, wake_word=True)
+                    pre.clear()
+                    recent.clear()
                 continue
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
             follow = (
@@ -676,7 +788,9 @@ class Ears:
             # While Ultron talks (and for the room's echo just after) its own voice reaches the
             # mic, so only a much louder voice counts.
             echoing = mouth.speaking or time.time() - mouth.last_spoke < 0.6
-            loud = level > max(noise * (6 if echoing else 3), 500)
+            # With echo cancelling the leftover echo is faint, so a normal voice gets through.
+            over = 4 if mouth.aec.active else 6
+            loud = level > max(noise * (over if echoing else 3), 500)
             if follow and loud:
                 self.app.set_state("hearing")
                 self._hear(stream, stt, [*pre, chunk], noise, wake_word=False)
@@ -686,7 +800,7 @@ class Ears:
                 # Up to 1.6 s, or until 0.48 s of silence. Staying in needs a lower bar than
                 # getting in: a quiet laptop mic dips below the trigger level mid-word.
                 while len(frames) < 20 and quiet < 6:
-                    c = stream.read(CHUNK)[0][:, 0]
+                    c = self._read(stream)
                     frames.append(c)
                     lv = float(np.sqrt(np.mean(c.astype(np.float32) ** 2)))
                     peak = max(peak, lv)
@@ -732,7 +846,7 @@ class Ears:
         start = last_voice = time.time()
         voiced = bool(frames)
         while time.time() - start < 20:
-            chunk = stream.read(CHUNK)[0][:, 0]
+            chunk = self._read(stream)
             frames.append(chunk)
             if float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) > max(
                 noise * 2.5, 400
@@ -748,22 +862,22 @@ class Ears:
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
         self.app.set_state("thinking")
-        # beam 5 + the words Ultron hears most: as fast as greedy here, fewer mishearings
-        # ("bug boundary"). For more accuracy set ULTRON_DESKTOP_STT=small (about 4x slower on CPU).
-        segs, _ = stt.transcribe(
-            audio,
-            language=_language(_stt_model()),
-            beam_size=5,
-            vad_filter=True,
-            initial_prompt=lang.stt_hint() if lang.multilingual() else _STT_HINTS,
-            hotwords=os.environ.get("ULTRON_STT_HOTWORDS", "").strip() or None,
+        heard = transcribe(stt, audio, _stt_model())
+        text = _WAKE_PREFIX.sub("", heard.text).strip()
+        log.info(
+            "Heard [%s %.0f%%, logprob %.2f]: %s",
+            heard.lang,
+            heard.share * 100,
+            heard.logprob,
+            text[:200],
         )
-        text = " ".join(seg.text for seg in segs).strip()
-        text = _WAKE_PREFIX.sub("", text).strip()
-        log.info("Heard: %s", text[:200])
-        if not text or _HALLUCINATION.match(text) or lang.HALLUCINATION_CJK.match(text):
+        if (
+            not text
+            or _HALLUCINATION.match(text)
+            or lang.HALLUCINATION_INTL.match(text)
+        ):
             if wake_word:
-                self.app.mouth.say(lang.ack())
+                self.app.mouth.say(lang.ack(heard.lang if text else None))
                 self.app.conversing = True
             return
         if not voice_id.is_owner(audio):
@@ -774,9 +888,18 @@ class Ears:
         if self.app.mouth.echo(text):
             log.info("Ignored: Ultron's own voice")
             return
-        if _STOP.match(text) or lang.STOP_CJK.match(text):
+        if _STOP.match(text) or lang.STOP_INTL.match(text):
             self.app.mouth.stop()
             self.app.conversing = False
+            return
+        self.app.mouth.lang_hint = (
+            heard.lang
+        )  # short Latin replies follow your language
+        if not heard.confident:
+            # Never act on a guess: a misheard "yes" or "delete" is worse than asking.
+            log.info("Not sure what was said; asking again")
+            self.app.mouth.say(lang.not_heard(heard.lang))
+            self.app.conversing = True  # answer without the wake word
             return
         self.app.conversing = True
         threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()

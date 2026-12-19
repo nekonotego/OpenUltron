@@ -1,6 +1,14 @@
-"""Ultron's voice: a deep Edge neural voice plus a metallic, layered effect.
+"""Ultron's voice: a deep neural voice plus a metallic, layered effect.
 
 Used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
+Where the voice comes from, first that works (each per language: zh, ja, es, en):
+1. ULTRON_TTS_URL: your own local voice server (e.g. 声坊), POST {"text","lang","voice"}
+   -> audio file (wav/flac/ogg). ULTRON_TTS_VOICE_<LANG> picks the voice per language.
+2. ElevenLabs: ELEVENLABS_API_KEY + ELEVENLABS_VOICE (one multilingual voice keeps the
+   same Ultron in every language) or ELEVENLABS_VOICE_<LANG>.
+3. Edge neural voices (online; an unofficial read-aloud endpoint: fine for yourself,
+   ULTRON_EDGE=0 to never use it).
+4. The desktop app's offline Windows voice (SAPI) when all of these fail.
 ponytail: plain numpy/scipy filters (comb + doubling + ring mod), no DSP library.
 Tune with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX (0 = clean, 1 = default, 2 = heavy).
 """
@@ -24,6 +32,7 @@ HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", "hi-IN-MadhurNeural")
 # Yunjian is the deepest Mandarin male voice, so the Ultron effect still fits it.
 ZH_VOICE = os.environ.get("ULTRON_ZH_VOICE", "zh-CN-YunjianNeural")
 JA_VOICE = os.environ.get("ULTRON_JA_VOICE", "ja-JP-KeitaNeural")
+ES_VOICE = os.environ.get("ULTRON_ES_VOICE", "es-ES-AlvaroNeural")
 # Hindi in Latin letters ("haan sir, koi aur baat") too: the model often writes it that
 # way, and the Hindi voice reads it far better (Whisper check: 0.97 vs 0.78 match).
 # ponytail: a word list, not a language model; grow it from what Ultron actually says.
@@ -44,17 +53,62 @@ def is_hindi(text: str) -> bool:
     return hits >= 2 and hits >= 0.25 * len(words)
 
 
-def pick_voice(text: str, voice: str | None = None) -> str:
+def pick_voice(text: str, voice: str | None = None, hint: str | None = None) -> str:
     """The Edge voice for this sentence: its language decides, then the user's choice."""
     from ultron import lang
 
-    if lang.is_japanese(text):
-        return JA_VOICE
-    if lang.is_chinese(text):
-        return ZH_VOICE
-    if is_hindi(text):
-        return HINDI_VOICE
-    return voice or VOICE
+    code = lang.text_language(text, hint) if lang.multilingual() else "en"
+    if code in ("ja", "zh", "es"):
+        return {"ja": JA_VOICE, "zh": ZH_VOICE, "es": ES_VOICE}[code]
+    return HINDI_VOICE if is_hindi(text) else voice or VOICE
+
+
+def _per_lang(name: str, code: str) -> str:
+    return (
+        os.environ.get(f"{name}_{code.upper()}", "").strip()
+        or os.environ.get(name, "").strip()
+    )
+
+
+def _local_tts(text: str, code: str) -> tuple[np.ndarray, int] | None:
+    """Your own voice server (ULTRON_TTS_URL), e.g. 声坊 on this PC."""
+    url = os.environ.get("ULTRON_TTS_URL", "").strip()
+    if not url:
+        return None
+    import httpx
+    import soundfile as sf
+
+    r = httpx.post(
+        url,
+        json={"text": text, "lang": code, "voice": _per_lang("ULTRON_TTS_VOICE", code)},
+        timeout=float(os.environ.get("ULTRON_TTS_TIMEOUT", "8")),
+    )
+    r.raise_for_status()
+    data, sr = sf.read(io.BytesIO(r.content), dtype="float32")
+    return data, sr
+
+
+def _elevenlabs(text: str, code: str) -> tuple[np.ndarray, int] | None:
+    """ElevenLabs: one multilingual voice speaks every language with the same timbre."""
+    key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    voice = _per_lang("ELEVENLABS_VOICE", code)
+    if not key or not voice:
+        return None
+    import httpx
+
+    r = httpx.post(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
+        params={"output_format": "pcm_24000"},  # raw 16-bit mono: nothing to decode
+        headers={"xi-api-key": key},
+        json={
+            "text": text,
+            "model_id": os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2"),
+            "language_code": code,
+        },
+        timeout=15,
+    )
+    r.raise_for_status()
+    return np.frombuffer(r.content, dtype="<i2").astype(np.float32) / 32768.0, 24000
 
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
@@ -97,8 +151,34 @@ def warm() -> None:
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
-def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
+def synth(
+    text: str, voice: str | None = None, hint: str | None = None
+) -> tuple[np.ndarray, int]:
+    """Text -> (mono float32 audio with the Ultron effect, sample rate).
+
+    Tries your voice server, then ElevenLabs, then Edge; raises if none works (the
+    desktop app then uses the offline Windows voice)."""
+    import logging
+
+    from ultron import lang
+
+    code = lang.text_language(text, hint) if lang.multilingual() else "en"
+    for source in (_local_tts, _elevenlabs):
+        try:
+            got = source(text, code)
+        except Exception as exc:  # a voice server being down must not silence Ultron
+            logging.getLogger("ultron.voice").warning(
+                "%s failed (%s); trying the next voice", source.__name__, exc
+            )
+            continue
+        if got is not None:
+            return fx(*got), got[1]
+    if os.environ.get("ULTRON_EDGE", "1").strip() in ("0", "false", "off"):
+        raise RuntimeError("no voice configured (ULTRON_EDGE=0)")
+    return _edge_synth(text, pick_voice(text, voice, hint))
+
+
+def _edge_synth(text: str, edge_voice: str) -> tuple[np.ndarray, int]:
     import edge_tts
     import soundfile as sf
 
@@ -106,7 +186,7 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
         buf = b""
         async for chunk in edge_tts.Communicate(
             text,
-            pick_voice(text, voice),
+            edge_voice,
             rate=RATE,
             pitch=PITCH,
         ).stream():
@@ -150,6 +230,9 @@ if __name__ == "__main__":
         == "en-GB-RyanNeural"
     )
     assert pick_voice("已经在 Chrome 里打开了 YouTube。") == ZH_VOICE
+    assert pick_voice("Listo, señor. Abrí el navegador.") == ES_VOICE
+    assert pick_voice("Vale.", hint="es") == ES_VOICE
+    assert pick_voice("Vale.") != ES_VOICE  # no hint: can't tell, stays English
     assert not is_hindi("It's 12:26 AM. Your latest email is from GitHub.")
     assert not is_hindi("Open my email and read the latest message to me.")
     print("ultron fx ok")

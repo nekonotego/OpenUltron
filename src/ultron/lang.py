@@ -1,14 +1,15 @@
-"""Ultron's languages: Chinese (and Japanese) next to English.
+"""Ultron's languages: Chinese, Japanese and Spanish next to English.
 
-One switch, ULTRON_LANG:
-- "zh" (this fork's default): Ultron hears any language (multilingual Whisper,
-  language auto-detected per sentence) and answers in the language you used.
-  Chinese and Japanese replies get a Chinese / Japanese voice.
-- "en": upstream behaviour (English-only Whisper models, English acknowledgements).
+Two switches (read on every call: the desktop app loads cloud-keys.env after import):
+- ULTRON_LANG: "en" = upstream English-only behaviour; anything else (default "multi")
+  = hear and answer in any of ULTRON_LANGS.
+- ULTRON_LANGS: the languages you speak, first = the one Ultron uses when it can't
+  tell (default "zh,en,ja,es"). Speech recognition only ever picks one of these, so
+  a Chinese sentence can't come out as Korean or Cantonese.
 
 Only the ears, the mouth and the words Ultron matches on change here. What Ultron
-can do (tools, Pilot mode, approvals) is untouched: an approval still needs a clear
-yes, now also a Chinese or Japanese one.
+can do (tools, Pilot mode, approvals) is untouched: an approval still needs a clear,
+whole-message yes, now in any of these languages.
 """
 
 from __future__ import annotations
@@ -16,21 +17,45 @@ from __future__ import annotations
 import os
 import re
 
+SUPPORTED = ("zh", "en", "ja", "es")
+
 
 def setting() -> str:
-    """Read every call: the desktop app loads cloud-keys.env after import."""
-    return os.environ.get("ULTRON_LANG", "zh").strip().lower() or "zh"
+    return os.environ.get("ULTRON_LANG", "multi").strip().lower() or "multi"
 
 
 def multilingual() -> bool:
     return not setting().startswith("en")
 
 
-# -- telling languages apart -----------------------------------------------------
+def languages() -> list[str]:
+    """The languages Ultron listens for, primary first."""
+    if not multilingual():
+        return ["en"]
+    raw = os.environ.get("ULTRON_LANGS", "zh,en,ja,es")
+    out = [c.strip().lower()[:2] for c in raw.split(",") if c.strip()]
+    return [c for c in dict.fromkeys(out) if c in SUPPORTED] or ["zh", "en", "ja", "es"]
+
+
+def primary() -> str:
+    return languages()[0]
+
+
+# -- telling languages apart ------------------------------------------------------
 
 _HAN = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 _KANA = "\u3040-\u309f\u30a0-\u30ff"
 _CJK_CHARS = re.compile(f"[{_HAN}{_KANA}]")
+_ES_MARKS = re.compile(r"[ñ¿¡áéíóúü]", re.I)
+_ES_WORDS = set(
+    "el la los las un una unos unas de del que y en por para con es son está están "
+    "estoy muy pero como más ya también hay al lo le se su sus mi tu yo usted señor "
+    "sí no qué cómo cuándo dónde hola gracias favor abre abrir pon busca dime".split()
+)
+_EN_WORDS = set(
+    "the a an of to and in on for with is are was were it this that you your my i "
+    "what how when where please open sir yes no can will do does have has be".split()
+)
 
 
 def is_japanese(text: str) -> bool:
@@ -47,74 +72,162 @@ def is_chinese(text: str) -> bool:
     return han > 0 and han * 2 >= latin  # one Han char ~ one word ~ several letters
 
 
+def is_spanish(text: str) -> bool:
+    """Spanish letters/marks, or more Spanish than English function words."""
+    if _CJK_CHARS.search(text):
+        return False
+    if _ES_MARKS.search(text):
+        return True
+    found = re.findall(r"[a-z]+", text.lower())
+    es = sum(w in _ES_WORDS for w in found)
+    en = sum(w in _EN_WORDS for w in found)
+    return es >= 2 and es > en
+
+
+def text_language(text: str, hint: str | None = None) -> str:
+    """The language a sentence is written in: zh, ja, es or en. `hint` (the language
+    the user last spoke) settles short Latin-script sentences like "Vale." """
+    if is_japanese(text):
+        return "ja"
+    if is_chinese(text):
+        return "zh"
+    if is_spanish(text):
+        return "es"
+    found = re.findall(r"[a-z]+", text.lower())
+    if hint == "es" and not sum(w in _EN_WORDS for w in found):
+        return "es"
+    return "en"
+
+
 def has_cjk(text: str) -> bool:
     return bool(_CJK_CHARS.search(text))
 
 
 def words(text: str) -> list[str]:
-    """Tokens for echo checks: Latin words of 3+ letters, plus CJK character pairs
-    (Chinese has no spaces, so two characters stand in for a word)."""
-    out = [w for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) > 2]
+    """Tokens for echo checks: words of 3+ letters in any script (ñ, é...) or numbers,
+    plus CJK character pairs (Chinese has no spaces, so two characters stand in for
+    a word)."""
+    out = [
+        w
+        for w in re.findall(r"[^\W\d_]{3,}|\d+", text.lower())
+        if not _CJK_CHARS.search(w)
+    ]
     for run in re.findall(f"[{_HAN}{_KANA}]+", text):
         out += [run[i : i + 2] for i in range(len(run) - 1)] or [run]
     return out
 
 
-# -- sentence ends (so Ultron starts speaking before the whole reply is in) ----------
+def pick_language(probs: list[tuple[str, float]], allowed: list[str] | None = None):
+    """Whisper's language guesses -> (best allowed language, its share among allowed).
+    A Chinese sentence guessed as Cantonese or Korean still lands on zh."""
+    allowed = allowed or languages()
+    scores = dict.fromkeys(allowed, 0.0)
+    for code, p in probs:
+        code = {"yue": "zh"}.get(code, code)
+        if code in scores:
+            scores[code] += p
+    total = sum(scores.values())
+    best = max(allowed, key=lambda c: scores[c])
+    return best, (scores[best] / total if total else 0.0)
+
+
+# -- sentence ends (so Ultron starts speaking before the whole reply is in) ---------
 
 # Latin and Devanagari ends need a following space ("3.5" isn't a sentence end);
 # CJK full-width ends don't, because no space follows them.
 SENTENCE = re.compile(r"^([\s\S]*?(?:[.!?…।](?=\s)|[。！？；]))\s*")
 
 
-# -- wake word ----------------------------------------------------------------------
+# -- wake word ---------------------------------------------------------------------
 
-# How Whisper writes "Ultron" in Chinese ("奥创" is the Marvel name).
-WAKE_ZH = r"(奥创|奧創|澳创|奥川|奥窗)"
+# How Whisper writes "Ultron" in Chinese ("奥创" is the Marvel name) and Japanese.
+WAKE_ZH = r"(奥创|奧創|澳创|奥川|奥窗|ウルトロン|ウルトラン)"
 
 
-# -- approvals: only a clear yes runs a held action --------------------------------
+# -- approvals: only a clear, whole-message yes runs a held action -----------------
 
-# Whole-message matches only, so "不好" / "好像不对" / "先别发" never count as yes.
 _ZH_YES = (
     r"(是|是的|好|好的|好吧|可以|行|对|确认|确定|没问题"
     r"|发|发吧|发送|发出去|执行|做吧|去吧|就这样)"
 )
 _JA_YES = (
-    r"(はい|うん|ええ|お願い(します)?|送って(ください)?|どうぞ|オッケー|いいよ|大丈夫)"
+    r"(はい|うん|ええ|お願い(します)?|送って(ください)?"
+    r"|どうぞ|オッケー|いいよ|大丈夫)"
 )
-YES_CJK = re.compile(
-    rf"^\s*(?:{_ZH_YES}|{_JA_YES})[\s。！，、,.!～~]*((?:{WAKE_ZH}|先生|ultron)[\s。！，、,.!]*)?$",
+_ES_YES = (
+    r"(s[ií]|s[ií],? s[ií]|claro|vale|de acuerdo|adelante|hazlo|h[aá]galo|confirmo"
+    r"|confirmado|env[ií]alo|m[aá]ndalo|dale|perfecto|correcto)"
+)
+_TAIL = r"(?:奥创|先生|ultron|señor|por favor)"
+YES_INTL = re.compile(
+    rf"^\s*¡?(?:{_ZH_YES}|{_JA_YES}|{_ES_YES})[\s。！，、,.!～~]*"
+    rf"((?:{_TAIL})[\s。！，、,.!]*){{0,2}}$",
     re.I,
 )
-NO_CJK = re.compile(
-    r"^\s*(不|别|取消|算了|停|不要|不用|不行|等等|等一下|いいえ|いや|やめて|キャンセル|待って)"
+NO_INTL = re.compile(
+    r"^\s*¡?(不|别|取消|算了|停|不要|不用|不行|等等|等一下"
+    r"|いいえ|いや|やめて|キャンセル|待って"
+    r"|no\b|cancela|cancelar|para\b|detente|espera|mejor no|ni hablar|nada)",
+    re.I,
 )
+# Kept for code that imported the first (Chinese/Japanese-only) names.
+YES_CJK, NO_CJK = YES_INTL, NO_INTL
 
 # "Stop talking" while Ultron speaks.
-STOP_CJK = re.compile(
-    r"^\W*(停|停下|停一下|别说了|闭嘴|安静|够了|好了好了|取消|ストップ|止めて|静かに)\W*$"
+STOP_INTL = re.compile(
+    r"^\W*(停|停下|停一下|别说了|闭嘴|安静|够了|好了好了|取消|ストップ|止めて|静かに"
+    r"|para|basta|c[aá]llate|silencio|detente|ya est[aá])\W*$",
+    re.I,
 )
+STOP_CJK = STOP_INTL
 
-# What Whisper invents from silence in Chinese and Japanese (it learned subtitles).
-HALLUCINATION_CJK = re.compile(
-    r"^\W*(请不吝点赞|請不吝點贊|字幕由|字幕志愿者|字幕志願者|谢谢观看|謝謝觀看|感谢观看|感謝觀看"
-    r"|订阅我的频道|明镜与点点|ご視聴ありがとう|チャンネル登録)"
+# What Whisper invents from silence (it learned on subtitled video).
+HALLUCINATION_INTL = re.compile(
+    r"^\W*(请不吝点赞|請不吝點贊|字幕由|字幕志愿者|字幕志願者|谢谢观看|謝謝觀看"
+    r"|感谢观看|感謝觀看|订阅我的频道|明镜与点点|ご視聴ありがとう|チャンネル登録"
+    r"|subt[ií]tulos (realizados )?por|gracias por ver|suscr[ií]bete|amara\.org)",
+    re.I,
 )
+HALLUCINATION_CJK = HALLUCINATION_INTL
 
 
-def ack() -> str:
+# -- what Ultron says in each language ---------------------------------------------
+
+_ACK = {
+    "zh": "我在，先生。",
+    "ja": "はい、何でしょう。",
+    "es": "¿Sí, señor?",
+    "en": "Yes, sir?",
+}
+_NOT_HEARD = {
+    "zh": "抱歉先生，我没听清，请再说一遍。",
+    "ja": "すみません、聞き取れませんでした。もう一度お願いします。",
+    "es": "Perdón, señor, no le entendí bien. ¿Puede repetirlo?",
+    "en": "Sorry sir, I didn't catch that. Please say it again.",
+}
+# Whisper's initial prompt: punctuated, in the right script, with names it mishears.
+_HINT = {
+    "zh": "奥创，打开浏览器。帮我看一下今天的日程。Telegram、Gmail、YouTube。",
+    "ja": "ウルトロン、ブラウザを開いて。今日の予定を教えて。Gmail、YouTube。",
+    "es": "Ultrón, abre el navegador. ¿Qué tengo hoy en el calendario? Gmail, YouTube.",
+    "en": "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, "
+    "reminder, YouTube, Chrome.",
+}
+
+
+def ack(code: str | None = None) -> str:
     """What Ultron says when it heard its name and nothing after it."""
-    return "我在，先生。" if multilingual() else "Yes, sir?"
+    if not multilingual():
+        return _ACK["en"]
+    return _ACK.get(code or primary(), _ACK["en"])
 
 
-def stt_hint() -> str:
-    """Whisper's initial prompt. Simplified Chinese with punctuation nudges it to
-    write simplified characters and put in full stops (it often leaves both out)."""
-    return (
-        "奥创，打开浏览器。帮我看一下今天的日程。Ultron, open Chrome. "
-        "Telegram, Gmail, calendar, reminder, YouTube."
-    )
+def not_heard(code: str | None = None) -> str:
+    return _NOT_HEARD.get(code or primary(), _NOT_HEARD["en"])
+
+
+def stt_hint(code: str | None = None) -> str:
+    return _HINT.get(code or primary(), _HINT["en"])
 
 
 def reply_rule() -> str:
@@ -123,6 +236,7 @@ def reply_rule() -> str:
         return ""
     return (
         " Reply in the language the user spoke: Chinese gets Simplified Chinese"
-        " (call the user 先生), Japanese gets Japanese, English gets English."
-        " Don't mix scripts in one sentence."
+        " (call the user 先生), Japanese gets Japanese, Spanish gets Spanish"
+        " (call the user señor), English gets English. Don't mix scripts in one"
+        " sentence."
     )
