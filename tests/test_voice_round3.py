@@ -321,3 +321,28 @@ def test_desktop_turns_are_shared_with_the_window(monkeypatch):
     assert url.endswith("/v1/ultron/history")
     e = body["entries"][0]
     assert e["id"].startswith("pc-desk-") and e["role"] == "user" and e["from"] == "pc"
+
+
+def test_window_open_means_talk_mode():
+    import types
+
+    from ultron.server import assistant_tools
+    from ultron.server import ultron_brain as b
+
+    req = types.SimpleNamespace(headers={"host": "127.0.0.1:8000"})
+    orig = b._check
+    b._check = lambda *a, **k: None
+    try:
+        assistant_tools._HUD_TALK["at"] = 0
+        assert b.ultron_events(req, client="desktop")["hud_talk"] is False
+        b.ultron_events(req, client="hud", talk=True)
+        out = b.ultron_events(req, client="desktop")
+        assert out["hud_talk"] is True and out["hud_listening"] in (True, False)
+    finally:
+        b._check = orig
+        assistant_tools._HUD_TALK["at"] = 0
+
+
+def test_log_file_is_utf8():
+    src = Path(d.__file__).read_text(encoding="utf-8")
+    assert 'encoding="utf-8",  # Chinese came out garbled' in src

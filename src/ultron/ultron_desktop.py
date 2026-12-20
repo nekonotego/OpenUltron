@@ -1054,13 +1054,23 @@ class Ears:
                 and time.time() - mouth.last_spoke < s["follow_up_s"]
                 and self.app.conversing
             )
+            # Found live: with the window open the user just talked, never said
+            # "Ultron", and got nothing back. With the window open and on screen,
+            # everything you say is for Ultron.
+            talk = self.app.hud_talk and not mouth.speaking
             # While Ultron talks (and for the room's echo just after) its own voice reaches the
             # mic, so only a much louder voice counts.
             echoing = mouth.speaking or time.time() - mouth.last_spoke < 0.6
             # With echo cancelling the leftover echo is faint, so a normal voice gets through.
             over = 4 if mouth.aec.active else 6
             loud = level > max(noise * (over if echoing else 3), 500)
-            if follow and loud:
+            if talk and loud:
+                self.app.set_state("hearing")
+                self._hear(
+                    stream, stt, [*pre, chunk], noise, wake_word=False, talk=True
+                )
+                pre.clear()
+            elif follow and loud:
                 self.app.set_state("hearing")
                 self._hear(
                     stream, stt, [*pre, chunk], noise, wake_word=False, follow=True
@@ -1111,7 +1121,11 @@ class Ears:
                 pre.append(chunk)
                 noise = noise * 0.98 + level * 0.02 if not mouth.speaking else noise
                 self.app.set_state(
-                    "speaking" if mouth.speaking else "follow" if follow else "idle"
+                    "speaking"
+                    if mouth.speaking
+                    else "follow"
+                    if follow or talk
+                    else "idle"
                 )
 
     def _record(self, stream, frames, noise, limit_s: float = 20):
@@ -1167,7 +1181,14 @@ class Ears:
         return noise
 
     def _hear(
-        self, stream, stt, frames, noise, wake_word: bool, follow: bool = False
+        self,
+        stream,
+        stt,
+        frames,
+        noise,
+        wake_word: bool,
+        follow: bool = False,
+        talk: bool = False,
     ) -> None:
         audio = self._record(stream, frames, noise)
         if audio is None:
@@ -1217,6 +1238,9 @@ class Ears:
             heard.lang
         )  # short Latin replies follow your language
         if not heard.confident:
+            if talk and len(_plain(text)) < 3:
+                log.info("Not sure what was said (a short sound); ignored in talk mode")
+                return
             # Never act on a guess: a misheard "yes" or "delete" is worse than asking.
             log.info("Not sure what was said; asking again")
             self.app.mouth.say(lang.not_heard(heard.lang))
@@ -1607,6 +1631,9 @@ class UltronApp:
         self.brain = Brain(self.mouth)
         self.ears = Ears(self)
         self.hud_listening = False
+        self.hud_talk = (
+            False  # Ultron's window is open and visible: no wake word needed
+        )
         self.pilot = ""  # Pilot mode's status while it is on ("" = off)
         self.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
         self.conversing = False
@@ -1642,6 +1669,14 @@ class UltronApp:
                     f"{API}/v1/ultron/events", params={"client": "desktop"}, timeout=5
                 ).json()
                 self.hud_listening = bool(d.get("hud_listening"))
+                talk = bool(d.get("hud_talk"))
+                if talk != self.hud_talk:
+                    log.info(
+                        "Talk mode %s (the window is %s)",
+                        "on" if talk else "off",
+                        "open" if talk else "closed",
+                    )
+                self.hud_talk = talk
                 vision = bool(d.get("vision_on"))
                 float_hud(vision and bool(d.get("vision_mini")))
                 self.pilot = (
@@ -1868,6 +1903,7 @@ def main() -> None:
         filename=HOME_DIR / "desktop.log",
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        encoding="utf-8",  # Chinese came out garbled in the log (Windows code page)
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)  # no line per 4-second poll
     if "--child" not in sys.argv:

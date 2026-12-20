@@ -13,8 +13,9 @@ export function uiLang(lang: string): UiLang {
 type Dict = Record<string, string>;
 
 const ZH: Dict = {
+  'Listening · just talk': '聆听中 · 直接说话',
   'PC app (GPU, all your languages, voice lock; recommended)': '电脑程序（GPU、你说的所有语言、声纹锁；推荐）',
-  'Listening through the PC: say “Ultron” (奥创) first, in any of your languages.': '先说「奥创」再说话，中英日西都可以。这个窗口通过电脑程序在听。',
+  'Listening through the PC. While this window is open, just talk: no need to say “Ultron”.': '电脑程序在听。窗口开着时直接说话就行，不用先说「奥创」。',
   Transcript: '对话记录',
   'Press Space or tap the core, then speak. You can also type below.': '按空格键或点一下核心再说话，也可以在下面打字。',
   System: '系统',
@@ -93,8 +94,9 @@ const ZH: Dict = {
 };
 
 const JA: Dict = {
+  'Listening · just talk': '聞いています · そのまま話して',
   'PC app (GPU, all your languages, voice lock; recommended)': 'PC アプリ（GPU・話す言語すべて・声紋ロック；おすすめ）',
-  'Listening through the PC: say “Ultron” (奥创) first, in any of your languages.': 'PC アプリで聞いています。まず「ウルトロン」と呼んでから、どの言語でも話してください。',
+  'Listening through the PC. While this window is open, just talk: no need to say “Ultron”.': 'PC アプリで聞いています。このウィンドウが開いている間は、「ウルトロン」と呼ばずにそのまま話せます。',
   Transcript: '会話ログ',
   'Press Space or tap the core, then speak. You can also type below.': 'スペースキーを押すかコアをタップして話してください。下に入力することもできます。',
   System: 'システム',
@@ -157,8 +159,9 @@ const JA: Dict = {
 };
 
 const ES: Dict = {
+  'Listening · just talk': 'Escuchando · habla sin más',
   'PC app (GPU, all your languages, voice lock; recommended)': 'App del PC (GPU, todos tus idiomas, bloqueo por voz; recomendado)',
-  'Listening through the PC: say “Ultron” (奥创) first, in any of your languages.': 'Escuchando con el PC: di primero «Ultron», en cualquiera de tus idiomas.',
+  'Listening through the PC. While this window is open, just talk: no need to say “Ultron”.': 'Escuchando con el PC. Con esta ventana abierta, habla sin más: no hace falta decir «Ultron».',
   Transcript: 'Conversación',
   'Press Space or tap the core, then speak. You can also type below.': 'Pulsa Espacio o toca el núcleo y habla. También puedes escribir abajo.',
   System: 'Sistema',

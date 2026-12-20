@@ -203,6 +203,7 @@ def memory_facts(limit: int = 40) -> list[str]:
 # desktop app picks them up to speak them; Telegram gets them immediately.
 _EVENTS: deque[dict[str, Any]] = deque(maxlen=50)
 _HUD_LISTENING = {"at": 0.0}
+_HUD_TALK = {"at": 0.0}  # the window is open in talk mode: answer without the wake word
 
 
 def push_event(kind: str, text: str) -> None:

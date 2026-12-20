@@ -1064,7 +1064,11 @@ export function UltronPage() {
     const tick = () => {
       // While the setup records your voice the desktop app must not answer it either.
       const listening = streamRef.current || tourRef.current !== null ? 1 : 0;
-      fetch(`${hub()}/v1/ultron/events?client=hud&listening=${listening}`, { headers: authHeaders() })
+      // Talk mode: the PC app answers without the wake word while this window is
+      // open, on screen and not on standby.
+      const talk =
+        settingsRef.current.ears === 'desktop' && !onPhone() && !document.hidden && phaseRef.current !== 'idle' ? 1 : 0;
+      fetch(`${hub()}/v1/ultron/events?client=hud&listening=${listening}&talk=${talk}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d?.look === 'humanoid' || d?.look === 'orb') setLookState(d.look);
@@ -1231,10 +1235,15 @@ export function UltronPage() {
       // The PC app does the listening: this window only shows the conversation.
       if (p === 'listening') return go('idle');
       go('listening');
-      say({ role: 'system', text: t('Listening through the PC: say “Ultron” (奥创) first, in any of your languages.') });
+      say({ role: 'system', text: t('Listening through the PC. While this window is open, just talk: no need to say “Ultron”.') });
     } else if (streamRef.current) stopMic();
     else void startMic();
   }, [go, interrupt, resume, say, startMic, stopMic, t]);
+
+  // Listening through the PC app: start listening as soon as the window opens.
+  useEffect(() => {
+    if (settingsRef.current.ears === 'desktop' && !onPhone() && phaseRef.current === 'idle') go('listening');
+  }, [go]);
 
   const sendTyped = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1413,8 +1422,9 @@ export function UltronPage() {
   const listening = (!!streamRef.current || phoneEarsRef.current) && phase !== 'idle';
   const statusText = {
     idle: 'Standby',
-    listening:
-      settings.wakeWord && now.getTime() >= awakeUntil
+    listening: settings.ears === 'desktop' && !onPhone()
+      ? t('Listening · just talk')
+      : settings.wakeWord && now.getTime() >= awakeUntil
         ? 'Listening for “Ultron”'
         : settings.wakeWord
           ? `Listening · follow-up ${Math.max(0, Math.ceil((awakeUntil - now.getTime()) / 1000))}s`
