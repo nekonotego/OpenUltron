@@ -160,7 +160,8 @@ def test_voice_routes(home, calls):
     r = c.post("/v1/ultron/voice/settings", json={"provider": "nope"})
     assert r.status_code == 400
     r = c.post(
-        "/v1/ultron/voice/settings", json={"provider": "edge", "edge": {"ja": "ja-JP-AoiNeural"}}
+        "/v1/ultron/voice/settings",
+        json={"provider": "edge", "edge": {"ja": "ja-JP-AoiNeural"}},
     )
     assert r.json()["edge"]["ja"] == "ja-JP-AoiNeural"
     r = c.post("/v1/ultron/speak", json={"text": "こんにちは。"})
