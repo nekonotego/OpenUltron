@@ -85,6 +85,8 @@ export default defineConfig({
         ws: true,
       },
       '/health': apiTarget,
+      // model files for the character frame (public/character/index.html)
+      '/character-assets': { target: apiTarget, changeOrigin: true },
       '/api': apiTarget,
       // Voice mode talks to the local OmniRoute gateway directly: ~0.3s to
       // first token vs ~4.6s through the agent server's tool-laden prompt.

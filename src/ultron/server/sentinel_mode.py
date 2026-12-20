@@ -1,4 +1,4 @@
-"""Ultron's look: the orb, or the humanoid 3D hologram (Sentinel mode).
+"""Ultron's look: the orb, the humanoid 3D hologram (Sentinel mode), or a character.
 
 The choice is saved here; the Ultron window reads it and draws the hologram in place of
 the orb. The desktop app reports its voice state so the hologram also reacts to
@@ -43,9 +43,20 @@ def look() -> str:
         return "orb"
 
 
-def set_look(value: str) -> None:
+def character() -> str:
+    """The character folder last chosen (shown while the look is "character")."""
+    try:
+        return str(json.loads(_FILE.read_text()).get("character", ""))
+    except Exception:
+        return ""
+
+
+def set_look(value: str, name: str | None = None) -> None:
+    """Save the look; the chosen character stays chosen while on the orb."""
     _FILE.parent.mkdir(parents=True, exist_ok=True)
-    _FILE.write_text(json.dumps({"look": value}))
+    _FILE.write_text(
+        json.dumps({"look": value, "character": character() if name is None else name})
+    )
 
 
 def set_presence(state: str) -> None:
@@ -55,7 +66,11 @@ def set_presence(state: str) -> None:
 def presence() -> dict[str, Any]:
     # A desktop app that stopped reporting is treated as idle.
     fresh = time.time() - _presence["at"] < 120
-    return {"state": _presence["state"] if fresh else "idle", "look": look()}
+    return {
+        "state": _presence["state"] if fresh else "idle",
+        "look": look(),
+        "character": character(),
+    }
 
 
 def run(name: str, args: dict[str, Any], said: str) -> str:

@@ -291,16 +291,24 @@ export function SettingsPage() {
   const settings = useAppStore((s) => s.settings);
   const timeZones = useMemo(listTimeZones, []);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  // 'orb', 'humanoid', or 'character:<folder>' for a character slot
   const [avatar, setAvatar] = useState('orb');
+  const [slots, setSlots] = useState<{ id: string; name: string; kind: string; error: string }[]>([]);
+  const [slotFolder, setSlotFolder] = useState('');
   useEffect(() => {
     fetch('/v1/ultron/presence', { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d?.look && setAvatar(d.look))
+      .then((d) => d?.look && setAvatar(d.look === 'character' ? `character:${d.character}` : d.look))
+      .catch(() => {});
+    fetch('/v1/ultron/characters', { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d) { setSlots(d.characters); setSlotFolder(d.folder); } })
       .catch(() => {});
   }, []);
-  const switchAvatar = (look: string) => {
-    setAvatar(look);
-    fetch(`/v1/ultron/sentinel?on=${look === 'humanoid'}`, { method: 'POST', headers: authHeaders() }).catch(() => {});
+  const switchAvatar = (value: string) => {
+    setAvatar(value);
+    const [look, name = ''] = value.split(/:(.*)/s);
+    fetch(`/v1/ultron/look?look=${look}&name=${encodeURIComponent(name)}`, { method: 'POST', headers: authHeaders() }).catch(() => {});
     showSaved();
   };
   const conversations = useAppStore((s) => s.conversations);
@@ -493,9 +501,10 @@ export function SettingsPage() {
         <div className="flex flex-col gap-4">
           {/* Appearance */}
           <Section title="Appearance">
-            <SettingRow label="Ultron's look" description="The orb, or the humanoid 3D hologram (Sentinel mode). Shown in the Ultron window. You can also just say “change to humanoid” or “back to the orb”.">
+            <SettingRow label="Ultron's look" description={`The orb, the humanoid 3D hologram (Sentinel mode), or a character of your own: a Live2D or VRM model in ${slotFolder || 'the characters folder'}. Shown in the Ultron window. You can also just say “change to humanoid” or “back to the orb”.`}>
               <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)' }}>
-                {[['orb', 'Orb'], ['humanoid', 'Humanoid']].map(([value, label]) => (
+                {[['orb', 'Orb'], ['humanoid', 'Humanoid'],
+                  ...slots.filter((c) => c.kind).map((c) => [`character:${c.id}`, c.name])].map(([value, label]) => (
                   <button
                     key={value}
                     onClick={() => switchAvatar(value)}

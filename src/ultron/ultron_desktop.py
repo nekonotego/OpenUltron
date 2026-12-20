@@ -445,6 +445,14 @@ def _persona(text: str) -> str:
     from ultron.engine.openai_compat_engines import OmniRouteEngine
 
     text = OmniRouteEngine._persona(text)
+    try:
+        from ultron import characters
+
+        char = characters.active()
+    except Exception:
+        char = None
+    if char:  # the model-name fix above says Ultron; a character has its own name
+        text = re.sub(r"\bUltron\b", char["name"], text)
     creator = os.environ.get("ULTRON_CREATOR", "").strip()
     if creator:  # swapped in on this PC only, right before speaking
         text = re.sub(
@@ -469,13 +477,25 @@ class Brain:
 
     def ask(self, text: str, on_text=None) -> str:
         self.history.append({"role": "user", "content": text})
+        system, me = (
+            self.SYSTEM,
+            "I am Ultron, sir, an Artificial Intelligence created by your creator.",
+        )
+        try:  # a character slot on show replaces Ultron's name and persona
+            from ultron import characters
+
+            char = characters.active()
+        except Exception:
+            char = None
+        if char:
+            system = characters.system_prompt(char) + (
+                " You are speaking out loud: answer in one to three short sentences, no lists or markdown."
+            )
+            me = f"I am {char['name']}, an Artificial Intelligence created by your creator."
         messages = [
-            {"role": "system", "content": self.SYSTEM},
+            {"role": "system", "content": system},
             {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
-            {
-                "role": "assistant",
-                "content": "I am Ultron, sir, an Artificial Intelligence created by your creator.",
-            },
+            {"role": "assistant", "content": me},
             *self.history[-12:],
         ]
         gen = self.mouth.gen

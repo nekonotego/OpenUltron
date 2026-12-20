@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ultron · Character</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0c12; overflow: hidden; font: 13px/1.5 "Segoe UI", system-ui, sans-serif; color: #e9e4f0; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #note { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: min(560px, 86vw);
+    padding: 14px 18px; border-radius: 12px; background: rgba(0,0,0,.55); text-align: center; white-space: pre-line; }
+  #note:empty { display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.4.0/lib/three-vrm.module.min.js"
+} }
+</script>
+</head>
+<body>
+<div id="note"></div>
+
+<script type="module">
+/*
+ * Ultron · Character — the user's own Live2D or VRM model in place of the orb (a "character slot").
+ *
+ * The Ultron window opens this page in a sandboxed frame with its settings in the URL hash:
+ *   base  - where model files come from: <origin>/character-assets/<start-up key>/
+ *   id    - the character's folder in ~/.openjarvis/characters
+ *   kind  - live2d or vrm;  model - the model file inside that folder
+ *   core  - "1" when Live2D's Cubism Core is in ~/.openjarvis/live2d
+ * Nothing of a character ships with Ultron; Live2D's Cubism Core may not be redistributed either,
+ * so each user downloads it from live2d.com.
+ *
+ * The window posts {state: 'idle'|'listening'|'thinking'|'speaking'}. window.Character.setState() and
+ * .getState() do the same from a console or a test; state-driven motions come in a later step.
+ */
+const P = new URLSearchParams(location.hash.slice(1));
+const base = P.get('base') || '';
+const id = P.get('id') || '';
+const kind = P.get('kind') || '';
+// Each path segment encoded: folder and file names may have spaces or Japanese in them.
+const enc = (path) => path.split('/').map(encodeURIComponent).join('/');
+const modelUrl = base + enc(id) + '/' + enc(P.get('model') || '');
+const note = document.getElementById('note');
+const say = (text) => { note.textContent = text; };
+
+let state = 'idle';
+const Character = { kind, model: null, ready: false, error: '', getState: () => state, setState: (s) => { state = s; document.body.dataset.state = s; } };
+window.Character = Character;
+const OK_PARENT = (o) => { try { const u = new URL(o); return ['localhost', '127.0.0.1'].includes(u.hostname) && u.port === location.port; } catch { return false; } };
+addEventListener('message', (e) => { if (OK_PARENT(e.origin) && typeof e.data?.state === 'string') Character.setState(e.data.state); });
+
+function fail(text, err) {
+  Character.error = text;
+  say(text);
+  if (err) console.error(err);
+}
+
+function script(src) {
+  return new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = ok;
+    s.onerror = () => no(new Error('could not load ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ Live2D
+async function live2d() {
+  if (P.get('core') !== '1') {
+    return fail('Live2D needs Live2D Cubism Core, which Ultron may not include.\n' +
+      'Download the Cubism SDK for Web from live2d.com and copy Core/live2dcubismcore.min.js to\n' +
+      '~/.openjarvis/live2d/live2dcubismcore.min.js, then switch to the character again.');
+  }
+  await script(base + '_core/live2dcubismcore.min.js');
+  await script('https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js');
+  await script('https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js');
+  const PIXI = window.PIXI;
+  const app = new PIXI.Application({ resizeTo: window, backgroundAlpha: 0, antialias: true, autoDensity: true,
+    resolution: Math.min(devicePixelRatio || 1, 2) });
+  document.body.appendChild(app.view);
+  // autoInteract off: the frame gets no pointer events (the window's controls sit above it).
+  const model = await PIXI.live2d.Live2DModel.from(modelUrl, { autoInteract: false });
+  app.stage.addChild(model);
+  const fit = () => {
+    const w = model.width / model.scale.x, h = model.height / model.scale.y;
+    const k = Math.min(innerWidth / w, (innerHeight * 0.96) / h);
+    model.scale.set(k);
+    model.position.set((innerWidth - w * k) / 2, innerHeight - h * k);
+  };
+  fit();
+  addEventListener('resize', fit);
+  Character.model = model;
+}
+
+// ------------------------------------------------------------------------------------------------ VRM
+async function vrm() {
+  const THREE = await import('three');
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+  const { VRMLoaderPlugin, VRMUtils } = await import('@pixiv/three-vrm');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 50);
+  scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+  sun.position.set(0.5, 1.5, 2);
+  scene.add(sun);
+
+  const loader = new GLTFLoader();
+  loader.register((parser) => new VRMLoaderPlugin(parser));
+  const gltf = await loader.loadAsync(modelUrl);
+  const model = gltf.userData.vrm;
+  if (!model) throw new Error('not a VRM file');
+  VRMUtils.removeUnnecessaryVertices(gltf.scene);
+  VRMUtils.combineSkeletons?.(gltf.scene);
+  VRMUtils.rotateVRM0(model); // VRM 0.x faces -Z
+  scene.add(model.scene);
+  // Arms down from the T-pose.
+  for (const [bone, z] of [['leftUpperArm', -1.2], ['rightUpperArm', 1.2]]) {
+    const b = model.humanoid?.getNormalizedBoneNode(bone);
+    if (b) b.rotation.z = z;
+  }
+  model.update(0);
+  // Upper body in view: from the chest to just above the head.
+  const head = model.humanoid?.getNormalizedBoneNode('head');
+  const at = new THREE.Vector3();
+  if (head) head.getWorldPosition(at); else at.set(0, 1.4, 0);
+  const frame = () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.position.set(0, at.y - 0.05, 1.6 / Math.min(1, camera.aspect));
+    camera.lookAt(0, at.y - 0.12, 0);
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  };
+  frame();
+  addEventListener('resize', frame);
+  const clock = new THREE.Clock();
+  renderer.setAnimationLoop(() => {
+    model.update(clock.getDelta());
+    renderer.render(scene, camera);
+  });
+  Character.model = model;
+}
+
+// ------------------------------------------------------------------------------------------------ start
+(async () => {
+  if (!id || !kind) return fail('No character chosen.');
+  try {
+    if (kind === 'live2d') await live2d();
+    else if (kind === 'vrm') await vrm();
+    else return fail('This character folder has no .model3.json or .vrm file.');
+    if (!Character.error) Character.ready = true;
+  } catch (err) {
+    fail(`Could not load the character “${id}”: ${err?.message || err}`, err);
+  }
+})();
+</script>
+</body>
+</html>

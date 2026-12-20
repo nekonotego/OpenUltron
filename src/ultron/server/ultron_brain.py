@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import smtplib
 import sys
 import time
@@ -2003,6 +2004,65 @@ def ultron_sentinel(request: Request, on: bool = True) -> dict[str, Any]:
     return sentinel_mode.presence()
 
 
+@ultron_router.get("/v1/ultron/characters")
+def ultron_characters(request: Request) -> dict[str, Any]:
+    """The character slots in ~/.openjarvis/characters, the one on show, and the
+    key the Ultron window hands its character frame to load model files."""
+    _check(request)
+    from ultron import characters
+    from ultron.server import sentinel_mode
+
+    on = characters.active()
+    return {
+        "characters": characters.list_all(),
+        "active": on["id"] if on else "",
+        "chosen": sentinel_mode.character(),
+        "core": characters.core_path().is_file(),
+        "folder": str(characters.root()),
+        "key": characters.ASSET_KEY,
+    }
+
+
+@ultron_router.post("/v1/ultron/look")
+def ultron_look(request: Request, look: str = "orb", name: str = "") -> dict[str, Any]:
+    """Switch the look: orb, humanoid, or a character slot by its folder name."""
+    _check(request)
+    from ultron import characters
+    from ultron.server import sentinel_mode
+
+    if look == "character":
+        if characters.load(name) is None:
+            raise HTTPException(status_code=404, detail="No such character folder")
+        sentinel_mode.set_look("character", name)
+    elif look in ("orb", "humanoid"):
+        sentinel_mode.set_look(look)
+    else:
+        raise HTTPException(
+            status_code=400, detail="look must be orb, humanoid or character"
+        )
+    return sentinel_mode.presence()
+
+
+@ultron_router.get("/character-assets/{key}/{name}/{rel:path}")
+def ultron_character_asset(request: Request, key: str, name: str, rel: str) -> Any:
+    """Model files for the sandboxed character frame (its origin is opaque, so it
+    can't pass _check). Outside /v1 so it needs no API key; ASSET_KEY guards it."""
+    from fastapi.responses import FileResponse
+
+    from ultron import characters, phone_link
+
+    if not phone_link.is_local(request.headers) or not secrets.compare_digest(
+        key.encode(), characters.ASSET_KEY.encode()
+    ):
+        raise HTTPException(status_code=404)
+    path = characters.asset(name, rel)
+    if path is None:
+        raise HTTPException(status_code=404)
+    return FileResponse(
+        path, headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"}
+    )
+
+
 def machine_stats(sample: float | None = None) -> dict[str, Any]:
     """CPU, RAM, GPU (NVIDIA), the brain's model and speed, and uptime."""
     import shutil
@@ -2348,6 +2408,7 @@ def ultron_events(
         "events": assistant_tools.pop_events() if take else [],
         "hud_listening": _time.time() - assistant_tools._HUD_LISTENING["at"] < 8,
         "look": sentinel_mode.look(),
+        "character": sentinel_mode.character(),
         "restart_at": _RESTART["at"],
         "voice_setup_at": _VOICE_SETUP["at"],
         "vision_at": _VISION["at"],

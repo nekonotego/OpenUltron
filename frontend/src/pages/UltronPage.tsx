@@ -29,7 +29,13 @@ const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';
 const CUPS = ['coffee', 'chai', 'tea', 'café', 'Kaffee', 'té', 'चाय']; // one cup, every language
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
-type Look = 'orb' | 'humanoid';
+type Look = 'orb' | 'humanoid' | 'character';
+/** A character slot from ~/.openjarvis/characters (see src/ultron/characters.py). */
+type Character = {
+  id: string; name: string; persona: string; language: string; call_user: string;
+  kind: 'live2d' | 'vrm' | ''; model: string; error: string;
+};
+type CharacterSlots = { characters: Character[]; chosen: string; core: boolean; folder: string; key: string };
 type Line = { role: 'user' | 'ultron' | 'system'; text: string; meta?: string };
 
 const ACCENTS = {
@@ -133,7 +139,7 @@ function loadSettings(): Settings {
   }
 }
 
-function systemPrompt(s: Settings): string {
+function systemPrompt(s: Settings, char: Character | null = null): string {
   const length =
     s.replyStyle === 'short'
       ? 'Reply in one to three short spoken sentences.'
@@ -144,19 +150,28 @@ function systemPrompt(s: Settings): string {
       : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
         'Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in Devanagari script ' +
         '(keep English tech words in Latin letters). Never write Hindi words in Latin letters: the voice cannot say them.';
+  // A character slot replaces Ultron's name, manner and (if it says so) reply language.
+  const name = char?.name || 'Ultron';
+  const who = char
+    ? `Your name is ${name}. You are the user's personal AI assistant, speaking out loud. ${char.persona} `
+    : 'Your name is Ultron: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ';
+  const callMe = char?.call_user || s.callMe;
   return (
-    'Your name is Ultron: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
-    'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
-    'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. ' +
+    who +
+    `Never call yourself ${char ? 'Ultron, ' : ''}Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ` +
+    `If asked who you are or who made you, say exactly: I am ${name}, an Artificial Intelligence created by your creator. ` +
     // Without this it gave that line to every question about OmniRoute, models or speed.
     'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
-    `${language} ${length} Never use markdown, lists, code blocks or emoji. ` +
-    (s.callMe ? `Address the user as "${s.callMe}" occasionally. ` : '') +
+    `${char?.language || language} ${length} Never use markdown, lists, code blocks or emoji. ` +
+    (callMe ? `Address the user as "${callMe}" occasionally. ` : '') +
     `The current time is ${new Date().toLocaleString()}.`
   );
 }
+
+/** The name a leaked model name is replaced with: Ultron, or the character on show. */
+let selfName = 'Ultron';
 
 function cleanForSpeech(text: string, creator = ''): string {
   const by = creator ? `created by ${creator}` : 'created by my creator';
@@ -164,8 +179,8 @@ function cleanForSpeech(text: string, creator = ''): string {
     .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
     // ponytail: Nemotron ignores persona prompts (verified against NVIDIA's API
     // directly), so rename it in the output. Swap models if this ever leaks.
-    .replace(/\b(a |an )?(large )?language model (called |named )?Nemotron\b/gi, 'Ultron')
-    .replace(/\bNemotron\b/gi, 'Ultron')
+    .replace(/\b(a |an )?(large )?language model (called |named )?Nemotron\b/gi, selfName)
+    .replace(/\bNemotron\b/gi, selfName)
     .replace(/\b(a |an )?(large )?language model\b/gi, 'an Artificial Intelligence')
     .replace(/\b(trained|created|made|developed|built) by (the )?(researchers |team )?(from |at )?NVIDIA( researchers| team)?/gi, by)
     // Creator name is applied here, on this PC only; the cloud model never sees it.
@@ -467,10 +482,26 @@ export function UltronPage() {
   const [look, setLookState] = useState<Look>('orb');
   const lookRef = useRef<Look>('orb');
   lookRef.current = look;
-  const setLook = (v: Look) => {
+  const setLook = (v: Look, name = '') => {
     setLookState(v);
-    fetch(`${hub()}/v1/ultron/sentinel?on=${v === 'humanoid'}`, { method: 'POST', headers: authHeaders() }).catch(() => undefined);
+    if (v === 'character') setChosen(name);
+    fetch(`${hub()}/v1/ultron/look?look=${v}&name=${encodeURIComponent(name)}`, { method: 'POST', headers: authHeaders() }).catch(() => undefined);
   };
+  // Character slots: the folders in ~/.openjarvis/characters, re-read whenever the look changes
+  // (a model dropped into its folder shows up on the next switch, no restart).
+  const [slots, setSlots] = useState<CharacterSlots | null>(null);
+  const [chosen, setChosen] = useState('');
+  useEffect(() => {
+    if (onPhone()) return;
+    fetch(`${hub()}/v1/ultron/characters`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: CharacterSlots | null) => { if (d) { setSlots(d); setChosen((c) => c || d.chosen); } })
+      .catch(() => undefined);
+  }, [look]);
+  const character = look === 'character' ? slots?.characters.find((c) => c.id === chosen) ?? null : null;
+  const characterRef = useRef<Character | null>(null);
+  characterRef.current = character;
+  selfName = character?.name || 'Ultron';
 
   // The humanoid follows this window's voice, or the desktop app's wake-word voice when this window is idle.
   // It runs from the other local host name, so the browser gives it its own process: its heavy start-up
@@ -479,7 +510,7 @@ export function UltronPage() {
   // Phone: same origin is fine (the sandbox already gives the frame an opaque origin).
   const humanoidOrigin = onPhone() ? '' : `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
   useEffect(() => {
-    if (look !== 'humanoid') return;
+    if (look === 'orb') return;
     const DESKTOP: Record<string, string> = { hearing: 'listening', follow: 'listening', thinking: 'thinking', speaking: 'speaking' };
     let desktop = 'idle';
     let sent = '';
@@ -835,9 +866,11 @@ export function UltronPage() {
       // Nemotron otherwise falls back to "I'm a model trained by NVIDIA".
       const persona = [
         { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
-        { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
+        characterRef.current
+          ? { role: 'assistant', content: `I am ${characterRef.current.name}, an Artificial Intelligence created by your creator.` }
+          : { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
       ];
-      const messages = [{ role: 'system', content: systemPrompt(s) }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
+      const messages = [{ role: 'system', content: systemPrompt(s, characterRef.current) }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -1023,7 +1056,8 @@ export function UltronPage() {
       fetch(`${hub()}/v1/ultron/events?client=hud&listening=${listening}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (d?.look === 'humanoid' || d?.look === 'orb') setLookState(d.look);
+          if (d?.look === 'humanoid' || d?.look === 'orb' || d?.look === 'character') setLookState(d.look);
+          if (d?.character) setChosen(d.character);
           setPilot(d?.pilot_on ? d.pilot_status || 'ready' : '');
           // "learn my voice" said to the desktop app: open the voice setup here
           const at = d?.voice_setup_at ?? 0;
@@ -1306,7 +1340,7 @@ export function UltronPage() {
         canvas.width = canvas.height = Math.round(size * dpr);
       }
 
-      if (orb && !orb.contextLost && lookRef.current !== 'humanoid') {
+      if (orb && !orb.contextLost && lookRef.current === 'orb') {
         const o = orbRef.current;
         const tour = orbDemo ? demoFrame(t / 1000) : null;
         const state = tour?.state ?? resolveOrbState({ phase: p, effort: o.effort, tools: o.tools, wakeAt: o.wakeAt, doneAt: o.doneAt, errorAt: o.errorAt, now: t });
@@ -1407,6 +1441,18 @@ export function UltronPage() {
           <iframe ref={humanoidRef} src={`${humanoidOrigin}/sentinel/index.html`} title="Ultron humanoid" tabIndex={-1}
             // its own opaque origin: code it loads from the CDN can never call Ultron's API
             sandbox="allow-scripts" />
+        </div>
+      )}
+      {look === 'character' && (
+        <div className="jv-humanoid" aria-hidden>
+          {character && slots ? (
+            // Same sandbox as the humanoid. It loads model files with a start-up key (never the API's own access).
+            <iframe ref={humanoidRef} key={character.id} title={character.name} tabIndex={-1} sandbox="allow-scripts"
+              src={`${humanoidOrigin}/character/index.html#${new URLSearchParams({
+                base: `${humanoidOrigin}/character-assets/${slots.key}/`, id: character.id,
+                kind: character.kind, model: character.model, core: slots.core ? '1' : '',
+              })}`} />
+          ) : null}
         </div>
       )}
       <style>{CSS}</style>
@@ -1791,10 +1837,19 @@ export function UltronPage() {
 
             <label>
               Look
-              <select value={look} onChange={(e) => setLook(e.target.value as Look)}>
+              <select value={look === 'character' ? `character:${chosen}` : look}
+                onChange={(e) => { const [v, name = ''] = e.target.value.split(/:(.*)/s); setLook(v as Look, name); }}>
                 <option value="orb">Orb</option>
                 <option value="humanoid">Humanoid (Sentinel hologram, full screen)</option>
+                {slots?.characters.map((c) => (
+                  <option key={c.id} value={`character:${c.id}`} disabled={!c.kind}>
+                    Character: {c.name}{c.error ? ` (${c.error})` : ''}
+                  </option>
+                ))}
               </select>
+              {!slots?.characters.length && slots?.folder ? (
+                <small>Characters: put a Live2D or VRM model in {slots.folder}</small>
+              ) : null}
             </label>
 
             <label>
@@ -2199,6 +2254,9 @@ const CSS = `
 .jv-look-humanoid .jv-core-wrap{align-self:end;margin-bottom:6px}
 
 .jv-look-humanoid{background:#030102;--panel:rgba(10,2,3,.28)}
+.jv-look-character .jv-grid,.jv-look-character .jv-core{display:none}
+.jv-look-character .jv-core-wrap{align-self:end;margin-bottom:6px}
+.jv-look-character{background:#0d0c12;--panel:rgba(10,8,14,.32)}
 .jv-top,.jv-stage,.jv-bar{z-index:1}
 .jv-fold{display:flex;align-items:center;gap:10px;width:100%;min-height:28px;padding:0;border:0;background:none;color:var(--acc);cursor:pointer;font:inherit;text-align:left}
 .jv-fold h2{margin:0!important}
