@@ -13,6 +13,7 @@ export function uiLang(lang: string): UiLang {
 type Dict = Record<string, string>;
 
 const ZH: Dict = {
+  'API today': '今日 API',
   'Listening · just talk': '聆听中 · 直接说话',
   'PC app (GPU, all your languages, voice lock; recommended)': '电脑程序（GPU、你说的所有语言、声纹锁；推荐）',
   'Listening through the PC. While this window is open, just talk: no need to say “Ultron”.': '电脑程序在听。窗口开着时直接说话就行，不用先说「奥创」。',
@@ -94,6 +95,7 @@ const ZH: Dict = {
 };
 
 const JA: Dict = {
+  'API today': '今日の API',
   'Listening · just talk': '聞いています · そのまま話して',
   'PC app (GPU, all your languages, voice lock; recommended)': 'PC アプリ（GPU・話す言語すべて・声紋ロック；おすすめ）',
   'Listening through the PC. While this window is open, just talk: no need to say “Ultron”.': 'PC アプリで聞いています。このウィンドウが開いている間は、「ウルトロン」と呼ばずにそのまま話せます。',
@@ -159,6 +161,7 @@ const JA: Dict = {
 };
 
 const ES: Dict = {
+  'API today': 'API hoy',
   'Listening · just talk': 'Escuchando · habla sin más',
   'PC app (GPU, all your languages, voice lock; recommended)': 'App del PC (GPU, todos tus idiomas, bloqueo por voz; recomendado)',
   'Listening through the PC. While this window is open, just talk: no need to say “Ultron”.': 'Escuchando con el PC. Con esta ventana abierta, habla sin más: no hace falta decir «Ultron».',

@@ -396,6 +396,7 @@ export function UltronPage() {
   // Live machine + brain stats for the System card; CPU history drives its sparkline.
   type Stats = {
     cpu: number; ram_used: number; ram_total: number; model: string; reply_ms: number; uptime_s: number;
+    api_usage?: { calls: number; input_tokens: number; output_tokens: number; usd: number };
     gpu?: { name: string; util: number; vram_used: number; vram_total: number };
     test?: { state: string; done: number; total: number; section: string; at: number; end?: number; took?: number;
       checks?: { name: string; ok: boolean; section: string }[] } | null;
@@ -1624,6 +1625,12 @@ export function UltronPage() {
             <dd>{settings.engine === 'ultron' ? 'Ultron' : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
             <dt>{t('Uptime')}</dt>
             <dd>{stats ? uptime(stats.uptime_s) : 'connecting…'}</dd>
+            <dt>{t('API today')}</dt>
+            <dd title={stats?.api_usage ? `${stats.api_usage.calls} calls · in ${stats.api_usage.input_tokens} · out ${stats.api_usage.output_tokens} tokens (estimate)` : undefined}>
+              {stats?.api_usage?.calls
+                ? `${((stats.api_usage.input_tokens + stats.api_usage.output_tokens) / 1000).toFixed(1)}k tokens · $${stats.api_usage.usd.toFixed(4)}`
+                : 'no calls yet'}
+            </dd>
           </dl>
           </div>
           </div>

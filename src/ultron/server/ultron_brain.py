@@ -220,6 +220,22 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "api_usage",
+            "description": "How many tokens Ultron's cloud brain used and the estimated API cost in USD, by model: today, yesterday, this week, this month or all time.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "period": {
+                        "type": "string",
+                        "enum": ["today", "yesterday", "week", "month", "all"],
+                    }
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "web_search",
             "description": "Search the web for current information (news, prices, facts, events). Returns titles, links and snippets.",
             "parameters": {
@@ -435,7 +451,7 @@ def web_search(query: str) -> list[dict[str, str]]:
 
 _GUARD_INTRO = (
     "You have tools for live data (get_weather, web_search), Gmail (check_email, draft_email) and "
-    "the user's PC app usage (app_usage), and PC control (open_app, open_website, system_status, close_app, "
+    "the user's PC app usage (app_usage), your own token use and API cost (api_usage), and PC control (open_app, open_website, system_status, close_app, "
     "clean_temp_files, startup_apps, set_startup_app), and Ultron's own separate browser (browser_open, "
     "browser_read, browser_click, browser_type, browser_key, browser_devtools), only when the user asks for "
     "Ultron's browser. "
@@ -600,6 +616,9 @@ def _chat(
         r.raise_for_status()
         data = r.json()
         _BRAIN.update(model=data.get("model", ""), ms=int((time.time() - t) * 1000))
+        from ultron.server import usage_meter
+
+        usage_meter.record(data.get("model") or model, data.get("usage"), "chat")
         return data["choices"][0]["message"]
     except Exception as exc:
         logger.warning(
@@ -631,7 +650,11 @@ def _chat_stream(  # -> Generator[str, None, dict]
     if headers:  # a provider directly: some reject reasoning_effort
         body.pop("reasoning_effort")
         fit_for_provider(url, body)
+        # Token counts in the last chunk, for "how much have you used" (usage_meter).
+        body["stream_options"] = {"include_usage": True}
     content, calls, t = "", {}, time.time()
+    usage: dict[str, Any] | None = None
+    seen_model = model_id
     try:
         with httpx.stream(
             "POST",
@@ -655,6 +678,9 @@ def _chat_stream(  # -> Generator[str, None, dict]
                 chunk = json.loads(data)
                 if chunk.get("model") == "keepalive":  # OmniRoute's wait-ping
                     continue
+                if chunk.get("usage"):
+                    usage = chunk["usage"]
+                seen_model = chunk.get("model") or seen_model
                 if not _BRAIN.get("t") or _BRAIN["t"] != t:  # first chunk
                     _BRAIN.update(
                         t=t,
@@ -696,6 +722,9 @@ def _chat_stream(  # -> Generator[str, None, dict]
         if msg.get("content"):
             yield msg["content"]
         return msg
+    from ultron.server import usage_meter
+
+    usage_meter.record(seen_model, usage, "reply")
     return {
         "role": "assistant",
         "content": content,
@@ -762,6 +791,10 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
                 }
                 return "Prepared but NOT done yet; the user must confirm."
             return result if isinstance(result, str) else json.dumps(result)
+        if name == "api_usage":
+            from ultron.server import usage_meter
+
+            return json.dumps(usage_meter.summary(args.get("period", "today")))
         if name == "app_usage":
             from ultron.server import app_tracker
 
@@ -2124,7 +2157,18 @@ def ultron_stats(request: Request) -> dict[str, Any]:
         **self_dev.board(),
         "activity": self_dev.activity(),
         "actions": recent_actions(5),  # already redacted when logged
+        "api_usage": _usage_today(),
     }
+
+
+def _usage_today() -> dict[str, Any]:
+    try:
+        from ultron.server import usage_meter
+
+        u = usage_meter.summary("today")
+        return {k: u[k] for k in ("calls", "input_tokens", "output_tokens", "usd")}
+    except Exception:
+        return {}
 
 
 @ultron_router.get("/v1/ultron/selfdev")
