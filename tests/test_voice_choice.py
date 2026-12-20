@@ -22,6 +22,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     for k in ("ULTRON_TTS_URL", "ULTRON_TTS_KEY", "ELEVENLABS_API_KEY"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setitem(uv._SBV2, "proc", None)
+    monkeypatch.setitem(uv._SBV2, "starting", False)
     return tmp_path
 
 
@@ -255,8 +257,8 @@ def test_sbv2_starts_hidden_once_edge_until_ready_then_stops(
     monkeypatch.setattr(uv, "_port_open", lambda port: up["v"])
     got, edge = {}, []
 
-    def get(url, params, timeout):
-        got.update(url=url, params=params)
+    def get(url, params, timeout, headers=None):
+        got.update(url=url, params=params, headers=headers)
         return httpx.Response(200, content=_wav(), request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx, "get", get)
@@ -274,7 +276,15 @@ def test_sbv2_starts_hidden_once_edge_until_ready_then_stops(
     uv.synth("Hello.")  # not Japanese: Edge, no server
     assert len(started) == 1
     args, kw = started[0]
-    assert args[1:] == ["server_fastapi.py", "--cpu"] and kw["cwd"] == str(root)
+    assert args[1].endswith("sbv2_local_server.py") and args[2:] == [
+        "--port",
+        "5000",
+        "--device",
+        "cpu",
+    ]
+    assert (
+        kw["cwd"] == str(root) and kw["env"]["ULTRON_SBV2_TOKEN"] == uv._SBV2["token"]
+    )
     assert kw["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
     assert got["params"] == {
         "text": "お元気ですか。",
@@ -334,3 +344,79 @@ def test_sbv2_missing_folder_is_a_clear_error(home, tmp_path):
         uv._sbv2_up(uv.settings()["sbv2"])
     with pytest.raises(ValueError):
         uv.save_settings({"sbv2": {"port": "abc"}})
+
+
+def test_long_reply_goes_in_whole_sentences():
+    text = "これは一文目です。" * 60  # 540 characters
+    parts = uv._pieces(text, 300)
+    assert all(len(p) <= 300 for p in parts) and "".join(parts) == text
+    assert all(p.endswith("。") for p in parts)
+    assert uv._pieces("短い。", 300) == ["短い。"]
+
+
+def test_local_voice_server_is_private():
+    """Ultron's Style-Bert-VITS2 server: token required, no file reading, no CORS."""
+    import enum
+    import types
+    from pathlib import Path
+
+    import numpy as np
+    from fastapi.testclient import TestClient
+
+    from ultron import sbv2_local_server as srv
+
+    class Lang(enum.Enum):
+        JP = "JP"
+        EN = "EN"
+        ZH = "ZH"
+
+    class Model:
+        style2id = {"Neutral": 0, "Happy": 1}
+
+        def infer(self, **kw):
+            Model.last = kw
+            return 24000, np.zeros(240, np.int16)
+
+    holder = types.SimpleNamespace(
+        model_files_dict={"m": [Path("m/x.safetensors")]},
+        root_dir=Path("."),
+        device="cpu",
+    )
+    import sys
+
+    fake = types.ModuleType("style_bert_vits2.tts_model")
+    fake.TTSModel = lambda **kw: Model()
+    sys.modules.setdefault("style_bert_vits2", types.ModuleType("style_bert_vits2"))
+    sys.modules["style_bert_vits2.tts_model"] = fake
+    c = TestClient(srv.build_app(holder, "secret", Lang))
+    assert (
+        c.get("/voice", params={"text": "こんにちは", "model_name": "m"}).status_code
+        == 403
+    )
+    h = {"X-Ultron-Token": "secret"}
+    r = c.get(
+        "/voice",
+        params={"text": "こんにちは", "model_name": "m", "style": "Happy"},
+        headers=h,
+    )
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    assert Model.last["style"] == "Happy" and Model.last["language"] == Lang.JP
+    assert (
+        c.get(
+            "/voice", params={"text": "x", "model_name": "nope"}, headers=h
+        ).status_code
+        == 404
+    )
+    assert (
+        c.get("/tools/get_audio", params={"path": "C:/x.wav"}, headers=h).status_code
+        == 404
+    )
+    assert c.get("/docs").status_code == 404
+    pre = c.options(
+        "/voice",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert "access-control-allow-origin" not in pre.headers

@@ -371,7 +371,7 @@ def synth(
 
 
 # -- Style-Bert-VITS2, started on demand ------------------------------------------------
-_SBV2: dict[str, Any] = {"proc": None}
+_SBV2: dict[str, Any] = {"proc": None, "token": ""}
 _SBV2_LOCK = threading.Lock()
 _SBV2_LANG = {"ja": "JP", "zh": "ZH", "en": "EN"}
 
@@ -410,9 +410,24 @@ def _sbv2_up(cfg: dict[str, str]) -> int:
                 raise RuntimeError(
                     f"Style-Bert-VITS2 not found in {root} (needs .venv and server_fastapi.py)"
                 )
-            _SBV2["proc"] = subprocess.Popen(  # noqa: S603 - fixed program in the user's folder
-                [str(exe), "server_fastapi.py", "--cpu"],
+            # Review: its own server_fastapi.py listens on every address with CORS open
+            # and serves any .wav by path. Ours (sbv2_local_server.py, run with its
+            # Python) listens on 127.0.0.1 only and wants this run's token.
+            import secrets
+
+            _SBV2["token"] = secrets.token_urlsafe(24)
+            env = {**os.environ, "ULTRON_SBV2_TOKEN": _SBV2["token"]}
+            _SBV2["proc"] = subprocess.Popen(  # noqa: S603 - fixed programs, the user's folder
+                [
+                    str(exe),
+                    str(Path(__file__).with_name("sbv2_local_server.py")),
+                    "--port",
+                    str(port),
+                    "--device",
+                    "cpu",
+                ],
                 cwd=str(root),
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -470,9 +485,44 @@ def _sbv2(text: str, cfg: dict[str, str], lang: str) -> bytes:
     }
     if cfg.get("style"):
         params["style"] = cfg["style"]
-    r = httpx.get(f"http://127.0.0.1:{port}/voice", params=params, timeout=60)
-    r.raise_for_status()
-    return r.content
+    # A whole reply (Telegram, the window's test) can be longer than one request may
+    # be: say it in pieces of whole sentences and join them.
+    pieces = _pieces(text, 300)
+    clips, rate = [], 0
+    import soundfile as sf
+
+    for piece in pieces:
+        r = httpx.get(
+            f"http://127.0.0.1:{port}/voice",
+            params={**params, "text": piece},
+            headers={"X-Ultron-Token": _SBV2.get("token", "")},
+            timeout=60,
+        )
+        r.raise_for_status()
+        if len(pieces) == 1:
+            return r.content
+        audio, rate = sf.read(io.BytesIO(r.content), dtype="float32")
+        clips.append(audio)
+    out = io.BytesIO()
+    sf.write(out, np.concatenate(clips), rate, format="WAV")
+    return out.getvalue()
+
+
+def _pieces(text: str, size: int) -> list[str]:
+    """Whole sentences, at most `size` characters each (a longer sentence is cut)."""
+    parts = re.findall(r"[^。！？!?\n]+[。！？!?]?\s*|\n+", text)
+    out, cur = [], ""
+    for part in parts:
+        while len(part) > size:
+            out.append(part[:size])
+            part = part[size:]
+        if len(cur) + len(part) > size and cur.strip():
+            out.append(cur)
+            cur = ""
+        cur += part
+    if cur.strip():
+        out.append(cur)
+    return [p.strip() for p in out if p.strip()] or [text[:size]]
 
 
 def stop_servers() -> None:
@@ -495,17 +545,29 @@ def stop_servers() -> None:
         return
     try:
         import psutil
-
+    except ImportError:
+        return
+    try:
         root = psutil.Process(pid)
-        if "server_fastapi.py" in " ".join(root.cmdline()):
-            cwd = root.cwd()
+        if "sbv2_local_server.py" in " ".join(root.cmdline()):
             root.terminate()
-            for p in psutil.process_iter(["cmdline", "cwd"]):
-                line = " ".join(p.info.get("cmdline") or [])
-                if "pyopenjtalk_worker" in line and p.info.get("cwd") == cwd:
-                    p.terminate()
     except Exception:
         pass  # already gone, or not ours any more (pid reused): leave it
+    # Its helper, found by its folder: it may outlive the server we just stopped.
+    folder = (
+        os.path.normcase(os.path.abspath(settings()["sbv2"].get("dir") or ""))
+        if settings()["sbv2"].get("dir")
+        else ""
+    )
+    if folder:
+        for p in psutil.process_iter(["cmdline", "cwd"]):
+            try:
+                line = " ".join(p.info.get("cmdline") or [])
+                cwd = os.path.normcase(os.path.abspath(p.info.get("cwd") or ""))
+                if "pyopenjtalk_worker" in line and cwd == folder:
+                    p.terminate()
+            except Exception:
+                continue
     try:
         _pid_file().unlink()
     except OSError:

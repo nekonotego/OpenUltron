@@ -39,3 +39,25 @@
 
 - 测试里 granola、sendblue、部分 connectors 的失败是网络原因，改动前就存在。
 - 本地 Ollama 没装，所以「local fallback 连不上」是预期的。
+
+
+---
+
+## 第二轮（2026-12-21）：声音相关改动的敌性审查
+
+同样只读，不改文件，不跑安装命令；报告格式同上。
+
+### 范围
+- `src/ultron/ultron_voice.py`：可选声音（Ultron / Edge / 自己的 TTS / ElevenLabs / Style-Bert-VITS2）、`langs`（只负责部分语言，其他走 Edge）、失败时退回 Edge、按需启动 Style-Bert-VITS2、`stop_servers()`、长文本分段 `_pieces()`
+- `src/ultron/sbv2_local_server.py`：用 Style-Bert-VITS2 自己的 Python 跑的小服务（只听 127.0.0.1、要 token、只有 /voice 和 /status）
+- `src/ultron/server/ultron_brain.py` 的 `/v1/ultron/voice/settings`（手机不能改 sbv2 文件夹）
+- `src/ultron/ultron_desktop.py` 的 `_stop_voice_servers()`（退出、重启、麦克风卡死时）
+- `frontend/src/components/UltronVoiceSettings.tsx`
+
+### 请特别想一想
+- 会不会弹出任何命令行窗口（pythonw、CREATE_NO_WINDOW、Style-Bert-VITS2 自己起的 pyopenjtalk_worker）。
+- 退出 Ultron 后有没有进程留在后台（桌面和服务器两个进程都可能启动它；pid 文件；被强制结束时）。
+- 两个进程同时启动、端口被别的程序占用、模型名或风格写错、模型还没训练好时会怎样。
+- 本机其他程序或网页能不能利用这个语音服务（token、127.0.0.1、CORS）。
+- 声音失败时退回 Edge 是否会掩盖真正的错误；离线时 Edge 也失败会怎样。
+- `sbv2_local_server.py` 对 Style-Bert-VITS2 API（TTSModel、TTSModelHolder、infer 参数）的用法是否和 `C:\Users\wenya\code\shengfang\shengfang\sbv2\server_fastapi.py` 一致（云端没法实际跑这个模型，这一点最需要在本机确认）。
