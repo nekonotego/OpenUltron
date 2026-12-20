@@ -26,7 +26,13 @@ MODEL = DIR / "voxceleb_resnet34_LM.onnx"
 PRINT = DIR / "owner.npy"
 # Owner scored 0.36-0.54 live (enrolled in the window, heard by the desktop mic);
 # other voices ~0.1. ponytail: one global threshold; tune with ULTRON_VOICE_ID.
-THRESHOLD = float(os.environ.get("ULTRON_VOICE_ID", "0.3"))
+# Live test (laptop mic array, owner talking): 0.29, 0.37, 0.45, 0.47; the 0.29 was
+# turned away at 0.3. Other people score near 0 to 0.2 with this model.
+THRESHOLD = float(os.environ.get("ULTRON_VOICE_ID", "0.25"))
+# The voiceprint also learns from clips that are clearly the owner (on this mic, in
+# this room), so the match gets better with use. Only clear matches teach it.
+LIVE = DIR / "owner-live.npy"
+LEARN_FROM = 0.40
 MIN_SECONDS = 0.8  # shorter clips ("yes", "stop") can't be judged: let them through
 SR = 16000
 # Read-aloud lines for learning a voice, like phone assistants use.
@@ -142,20 +148,45 @@ def enroll(clips: list[np.ndarray]) -> None:
     mean = np.mean([embed(c) for c in clips], axis=0)
     DIR.mkdir(parents=True, exist_ok=True)
     np.save(PRINT, mean / np.linalg.norm(mean))
+    LIVE.unlink(missing_ok=True)  # a new voice setup starts learning over
     _owner.cache_clear()
+    _live.cache_clear()
 
 
 def forget() -> bool:
     """Delete the voiceprint (everyone is heard again). True if there was one."""
     had = PRINT.exists()
     PRINT.unlink(missing_ok=True)
+    LIVE.unlink(missing_ok=True)
     _owner.cache_clear()
+    _live.cache_clear()
     return had
 
 
 @lru_cache(maxsize=1)
 def _owner() -> np.ndarray | None:
     return np.load(PRINT) if PRINT.exists() else None
+
+
+@lru_cache(maxsize=1)
+def _live() -> np.ndarray | None:
+    try:
+        return np.load(LIVE) if LIVE.exists() else None
+    except Exception:
+        return None
+
+
+def _learn(e: np.ndarray) -> None:
+    """Move the live voiceprint a little toward a clip that is clearly the owner."""
+    base = _live()
+    if base is None:
+        base = _owner()
+    new = 0.9 * base + 0.1 * e
+    try:
+        np.save(LIVE, new / np.linalg.norm(new))
+        _live.cache_clear()
+    except Exception as exc:
+        log.info("Voiceprint not updated: %s", exc)
 
 
 def active() -> bool:
@@ -177,7 +208,14 @@ def score(audio: np.ndarray) -> float | None:
     """Similarity to the owner (about -1..1), or None when it can't be judged."""
     if not active() or _speech_seconds(audio) < MIN_SECONDS:
         return None
-    return float(embed(audio) @ _owner())
+    e = embed(audio)
+    s = float(e @ _owner())
+    live = _live()
+    if live is not None:
+        s = max(s, float(e @ live))
+    if s >= LEARN_FROM:
+        _learn(e)
+    return s
 
 
 def is_owner(audio: np.ndarray) -> bool:

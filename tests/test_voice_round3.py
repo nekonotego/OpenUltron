@@ -346,3 +346,35 @@ def test_window_open_means_talk_mode():
 def test_log_file_is_utf8():
     src = Path(d.__file__).read_text(encoding="utf-8")
     assert 'encoding="utf-8",  # Chinese came out garbled' in src
+
+
+def test_voiceprint_learns_only_from_clear_matches(monkeypatch, tmp_path):
+    from ultron import voice_id as v
+
+    owner = np.zeros(256, np.float32)
+    owner[0] = 1
+    monkeypatch.setattr(v, "PRINT", tmp_path / "owner.npy")
+    monkeypatch.setattr(v, "LIVE", tmp_path / "owner-live.npy")
+    monkeypatch.setattr(v, "MODEL", tmp_path / "m.onnx")
+    (tmp_path / "m.onnx").write_bytes(b"x")
+    np.save(v.PRINT, owner)
+    v._owner.cache_clear()
+    v._live.cache_clear()
+    monkeypatch.setattr(v, "_speech_seconds", lambda a: 5.0)
+
+    def unit(a, b):
+        e = np.zeros(256, np.float32)
+        e[0], e[1] = a, b
+        return e / np.linalg.norm(e)
+
+    clip = {"x": unit(0.5, 0.866)}  # cos 0.5 to the setup print: clearly the owner
+    monkeypatch.setattr(v, "embed", lambda audio: clip["x"])
+    assert v.score(np.zeros(10)) == pytest.approx(0.5, abs=1e-3)
+    assert v.LIVE.exists()  # learned
+    clip["x"] = unit(0.2, 0.98)  # someone else
+    before = np.load(v.LIVE).copy()
+    v.score(np.zeros(10))
+    assert np.allclose(np.load(v.LIVE), before)  # a weak match teaches nothing
+    assert v.THRESHOLD == pytest.approx(0.25)
+    v._owner.cache_clear()
+    v._live.cache_clear()

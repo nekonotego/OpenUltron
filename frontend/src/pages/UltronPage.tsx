@@ -1065,9 +1065,10 @@ export function UltronPage() {
       // While the setup records your voice the desktop app must not answer it either.
       const listening = streamRef.current || tourRef.current !== null ? 1 : 0;
       // Talk mode: the PC app answers without the wake word while this window is
-      // open, on screen and not on standby.
+      // open and not on standby (covered by other windows counts as open: found live,
+      // switching apps turned it off). Click the core for standby.
       const talk =
-        settingsRef.current.ears === 'desktop' && !onPhone() && !document.hidden && phaseRef.current !== 'idle' ? 1 : 0;
+        settingsRef.current.ears === 'desktop' && !onPhone() && phaseRef.current !== 'idle' ? 1 : 0;
       fetch(`${hub()}/v1/ultron/events?client=hud&listening=${listening}&talk=${talk}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {

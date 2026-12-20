@@ -72,7 +72,7 @@ _STOP = re.compile(
     r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
 )
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
-_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
+_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|ultra|old ron|ultrón)"  # "Ultra," heard live
 # "奥创" has no word boundary before the Chinese that follows it, so it gets no \b.
 _WAKE_PREFIX = re.compile(
     r"^\W*(?:(hey|hi|he|okay|ok|oye|hola)?\W*"
