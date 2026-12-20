@@ -1974,6 +1974,20 @@ def ultron_voice_edge(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="voice list unavailable") from exc
 
 
+@ultron_router.get("/v1/ultron/voice/voicevox")
+def ultron_voice_voicevox(request: Request, url: str = "") -> dict[str, Any]:
+    """The voices and styles in a VOICEVOX-compatible engine (AivisSpeech, VOICEVOX)."""
+    _check(request)
+    from ultron import ultron_voice
+
+    try:
+        return {"speakers": ultron_voice.voicevox_speakers(url)}
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="the engine did not answer: is it running?"
+        ) from exc
+
+
 @ultron_router.post("/v1/ultron/speak")
 def ultron_speak(req: _SpeakRequest, request: Request) -> Response:
     """The chosen voice for the HUD (see ultron_voice.py), as WAV."""

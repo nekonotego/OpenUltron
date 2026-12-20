@@ -166,3 +166,69 @@ def test_voice_routes(home, calls):
     r = c.post("/v1/ultron/speak", json={"text": "こんにちは。"})
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
     assert calls[-1][1] == "ja-JP-AoiNeural"
+
+
+def test_voicevox_engine_speaks_japanese_and_hands_other_languages_on(
+    home, calls, monkeypatch
+):
+    import httpx
+
+    sent = []
+
+    class R:
+        def __init__(self, body=None, content=b""):
+            self._body, self.content = body, content
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._body
+
+    def post(url, params=None, json=None, timeout=None, **kw):
+        sent.append((url, params, json))
+        if url.endswith("/audio_query"):
+            return R(body={"accent_phrases": [], "speedScale": 1.0})
+        return R(content=_wav())
+
+    def get(url, timeout=None):
+        assert url == "http://127.0.0.1:10101/speakers"
+        return R(
+            body=[
+                {
+                    "name": "真昼",
+                    "styles": [
+                        {"name": "Neutral", "id": 888753760},
+                        {"name": "Shy", "id": 888753761},
+                    ],
+                }
+            ]
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx, "get", get)
+    assert uv.voicevox_speakers() == [
+        {"name": "真昼", "style": "Neutral", "id": 888753760},
+        {"name": "真昼", "style": "Shy", "id": 888753761},
+    ]
+    with pytest.raises(ValueError):
+        uv.save_settings({"provider": "voicevox", "voicevox": {"speaker": "Neutral"}})
+    uv.save_settings({"provider": "voicevox", "voicevox": {"speaker": "888753760"}})
+    audio, sr = uv.synth("おはようございます。")
+    assert sent[0] == (
+        "http://127.0.0.1:10101/audio_query",
+        {"text": "おはようございます。", "speaker": "888753760"},
+        None,
+    )
+    assert (
+        sent[1][0] == "http://127.0.0.1:10101/synthesis"
+        and sent[1][2]["speedScale"] == 1.0
+    )
+    assert len(audio) and not calls  # Japanese never left the engine
+    uv.synth("Hello there.")  # English: no custom server set, so Edge
+    assert calls[-1][:2] == ("edge", uv.EDGE_DEFAULTS["en"])
+    uv.save_settings(
+        {"custom": {"url": "http://127.0.0.1:7860/v1/audio/speech", "voice": "真昼"}}
+    )
+    uv.synth("你好。")  # with Shengfang set, other languages go there in the same voice
+    assert calls[-1] == ("custom", "真昼", "zh")

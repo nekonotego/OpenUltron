@@ -8,6 +8,8 @@ Which voice speaks is set in ~/.openjarvis/voice.json (the HUD's voice settings 
 * ``custom``     - your own TTS server (Shengfang or any other) with an OpenAI-style
                    ``/v1/audio/speech`` endpoint; ULTRON_TTS_URL overrides its address;
 * ``elevenlabs`` - an ElevenLabs voice (needs an API key).
+* ``voicevox``   - a VOICEVOX-compatible engine (AivisSpeech Engine with your own .aivmx model, or
+                   VOICEVOX) for Japanese; other languages use the custom server if one is set, else Edge.
 
 The metallic effect can be put on any of them ("effect": 0 = clean, 1 = Ultron, 2 = heavy).
 ponytail: plain numpy/scipy filters (comb + doubling + ring mod), no DSP library.
@@ -60,7 +62,7 @@ EDGE_DEFAULTS = {
     "hi": "hi-IN-SwaraNeural",
 }
 LANGS = tuple(EDGE_DEFAULTS)
-PROVIDERS = ("ultron", "edge", "custom", "elevenlabs")
+PROVIDERS = ("ultron", "edge", "custom", "elevenlabs", "voicevox")
 _ES_WORDS = set(
     "el la los las que de y en un una es por para con no se lo como pero muy está "
     "estoy hola gracias sí también ahora hoy tengo tienes puedo puedes".split()
@@ -103,6 +105,8 @@ def _defaults() -> dict[str, Any]:
         "edge": {lang: "" for lang in LANGS},  # "" = auto (EDGE_DEFAULTS)
         "custom": {"url": "", "voice": "", "model": "", "api_key": ""},
         "elevenlabs": {"voice_id": "", "model": "", "api_key": ""},
+        # AivisSpeech Engine listens on 10101, VOICEVOX on 50021; speaker = a style id from /speakers
+        "voicevox": {"url": "http://127.0.0.1:10101", "speaker": ""},
     }
 
 
@@ -120,7 +124,7 @@ def settings() -> dict[str, Any]:
     eff = saved.get("effect")
     if isinstance(eff, (int, float)) and not isinstance(eff, bool):
         out["effect"] = max(0.0, min(2.0, float(eff)))
-    for group in ("edge", "custom", "elevenlabs"):
+    for group in ("edge", "custom", "elevenlabs", "voicevox"):
         part = saved.get(group)
         if isinstance(part, dict):
             for k in out[group]:
@@ -156,7 +160,7 @@ def save_settings(new: dict[str, Any]) -> dict[str, Any]:
     }
     if merged["provider"] not in PROVIDERS:
         raise ValueError("unknown voice provider")
-    for group in ("edge", "custom", "elevenlabs"):
+    for group in ("edge", "custom", "elevenlabs", "voicevox"):
         part = dict(old[group])
         incoming = new.get(group) if isinstance(new.get(group), dict) else {}
         for k in part:
@@ -168,9 +172,13 @@ def save_settings(new: dict[str, Any]) -> dict[str, Any]:
             else:
                 part[k] = v.strip()[:500]
         merged[group] = part
-    url = merged["custom"]["url"]
-    if url and not re.match(r"^https?://", url, re.I):
-        raise ValueError("the TTS server address must start with http:// or https://")
+    for url in (merged["custom"]["url"], merged["voicevox"]["url"]):
+        if url and not re.match(r"^https?://", url, re.I):
+            raise ValueError(
+                "the TTS server address must start with http:// or https://"
+            )
+    if merged["voicevox"]["speaker"] and not merged["voicevox"]["speaker"].isdigit():
+        raise ValueError("the VOICEVOX speaker must be a style id (a number)")
     f = _file()
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -286,6 +294,43 @@ def _custom(text: str, c: dict[str, str], lang: str) -> bytes:
     return r.content
 
 
+def _voicevox(text: str, v: dict[str, str]) -> bytes:
+    """VOICEVOX ENGINE API (AivisSpeech Engine has the same): audio_query, then synthesis."""
+    import httpx
+
+    if not v["speaker"]:
+        raise RuntimeError("no VOICEVOX speaker chosen")
+    base = v["url"].rstrip("/")
+    q = httpx.post(
+        f"{base}/audio_query",
+        params={"text": text, "speaker": v["speaker"]},
+        timeout=30,
+    )
+    q.raise_for_status()
+    r = httpx.post(
+        f"{base}/synthesis", params={"speaker": v["speaker"]}, json=q.json(), timeout=60
+    )
+    r.raise_for_status()
+    return r.content
+
+
+def voicevox_speakers(url: str = "") -> list[dict[str, Any]]:
+    """Every style of every voice in the engine: {name, style, id}."""
+    import httpx
+
+    base = (url or settings()["voicevox"]["url"]).rstrip("/")
+    if not re.match(r"^https?://", base, re.I):
+        raise ValueError("bad address")
+    r = httpx.get(f"{base}/speakers", timeout=10)
+    r.raise_for_status()
+    return [
+        {"name": sp.get("name", ""), "style": st.get("name", ""), "id": st.get("id")}
+        for sp in r.json()
+        for st in sp.get("styles", [])
+        if isinstance(st.get("id"), int)
+    ]
+
+
 def _elevenlabs(text: str, e: dict[str, str]) -> bytes:
     from ultron.speech.elevenlabs_tts import ElevenLabsTTSBackend
 
@@ -309,6 +354,14 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
         data = _custom(text, s["custom"], lang)
     elif provider == "elevenlabs":
         data = _elevenlabs(text, s["elevenlabs"])
+    elif provider == "voicevox" and lang == "ja":
+        data = _voicevox(text, s["voicevox"])
+    elif provider == "voicevox":  # these engines speak Japanese only
+        data = (
+            _custom(text, s["custom"], lang)
+            if s["custom"]["url"]
+            else _edge(text, s["edge"].get(lang) or EDGE_DEFAULTS[lang])
+        )
     elif provider == "edge":
         data = _edge(text, s["edge"].get(lang) or EDGE_DEFAULTS[lang])
     else:

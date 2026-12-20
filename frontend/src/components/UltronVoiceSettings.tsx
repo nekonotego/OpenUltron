@@ -4,10 +4,11 @@ import { hub } from '../lib/phone';
 
 /**
  * Which voice the PC speaks with (src/ultron/ultron_voice.py): Ultron's own, any Edge neural voice
- * per language, your own TTS server (Shengfang or any OpenAI-style /v1/audio/speech), or ElevenLabs.
+ * per language, your own TTS server (Shengfang or any OpenAI-style /v1/audio/speech), ElevenLabs, or a
+ * VOICEVOX-compatible engine (AivisSpeech with your own .aivmx model) for Japanese.
  * Saved on the PC, so the desktop app's wake-word voice and Telegram voice notes use it too.
  */
-type Provider = 'ultron' | 'edge' | 'custom' | 'elevenlabs';
+type Provider = 'ultron' | 'edge' | 'custom' | 'elevenlabs' | 'voicevox';
 type Lang = 'en' | 'zh' | 'ja' | 'es' | 'ko' | 'hi';
 type VoiceSettings = {
   provider: Provider;
@@ -15,10 +16,12 @@ type VoiceSettings = {
   edge: Record<Lang, string>;
   custom: { url: string; voice: string; model: string; has_key: boolean };
   elevenlabs: { voice_id: string; model: string; has_key: boolean };
+  voicevox: { url: string; speaker: string };
   has_env_key: { custom: boolean; elevenlabs: boolean };
   url_from_env: boolean;
 };
 type EdgeVoice = { name: string; lang: Lang; locale: string; gender: string };
+type VvStyle = { name: string; style: string; id: number };
 
 const LANGS: Array<[Lang, string, string]> = [
   ['en', 'English', 'Hello, I am ready when you are.'],
@@ -33,6 +36,7 @@ export function UltronVoiceSettings() {
   const [keys, setKeys] = useState({ custom: '', elevenlabs: '' });
   const [note, setNote] = useState('');
   const [testLang, setTestLang] = useState<Lang>('en');
+  const [vv, setVv] = useState<VvStyle[] | null>(null);
 
   useEffect(() => {
     fetch(`${hub()}/v1/ultron/voice`, { headers: authHeaders() })
@@ -49,6 +53,15 @@ export function UltronVoiceSettings() {
   }, [v?.provider, edge.length]);
 
   if (!v) return note ? <small>{note}</small> : null;
+  // Voices in the VOICEVOX / AivisSpeech engine at the address typed (it must be running).
+  const loadVv = () => {
+    setVv(null);
+    setNote('Asking the engine…');
+    fetch(`${hub()}/v1/ultron/voice/voicevox?url=${encodeURIComponent(v.voicevox.url)}`, { headers: authHeaders() })
+      .then(async (r) => (r.ok ? r.json() : Promise.reject(await r.json().catch(() => null))))
+      .then((d) => { setVv(d.speakers); setNote(d.speakers.length ? '' : 'The engine has no voices yet.'); })
+      .catch((e) => setNote(e?.detail || 'The engine did not answer: is AivisSpeech (or VOICEVOX) running?'));
+  };
   const set = (patch: Partial<VoiceSettings>) => setV({ ...v, ...patch });
 
   const save = async () => {
@@ -59,6 +72,7 @@ export function UltronVoiceSettings() {
       edge: v.edge,
       custom: { url: v.custom.url, voice: v.custom.voice, model: v.custom.model, api_key: keys.custom },
       elevenlabs: { voice_id: v.elevenlabs.voice_id, model: v.elevenlabs.model, api_key: keys.elevenlabs },
+      voicevox: v.voicevox,
     };
     const r = await fetch(`${hub()}/v1/ultron/voice`, {
       method: 'POST',
@@ -110,6 +124,7 @@ export function UltronVoiceSettings() {
           <option value="edge">Edge neural voices (free; pick one per language)</option>
           <option value="custom">My own TTS server (Shengfang, or any /v1/audio/speech)</option>
           <option value="elevenlabs">ElevenLabs (API key)</option>
+          <option value="voicevox">AivisSpeech / VOICEVOX (Japanese; your own .aivmx model)</option>
         </select>
       </label>
 
@@ -159,6 +174,33 @@ export function UltronVoiceSettings() {
               onChange={(e) => set({ elevenlabs: { ...v.elevenlabs, voice_id: e.target.value } })} />
           </label>
           {keyField('elevenlabs', 'API key')}
+        </>
+      )}
+
+      {v.provider === 'voicevox' && (
+        <>
+          <label>
+            Engine address
+            <input value={v.voicevox.url} placeholder="AivisSpeech http://127.0.0.1:10101 · VOICEVOX http://127.0.0.1:50021"
+              onChange={(e) => { set({ voicevox: { ...v.voicevox, url: e.target.value } }); setVv(null); }} />
+          </label>
+          <label>
+            Voice and style
+            <select value={v.voicevox.speaker} onFocus={() => vv === null && loadVv()}
+              onChange={(e) => set({ voicevox: { ...v.voicevox, speaker: e.target.value } })}>
+              <option value="">{vv === null ? 'Click to load from the engine' : 'Choose'}</option>
+              {v.voicevox.speaker && !vv?.some((x) => String(x.id) === v.voicevox.speaker) && (
+                <option value={v.voicevox.speaker}>Saved style {v.voicevox.speaker}</option>
+              )}
+              {(vv ?? []).map((x) => (
+                <option key={x.id} value={String(x.id)}>{x.name} · {x.style}</option>
+              ))}
+            </select>
+          </label>
+          <small>
+            This engine speaks Japanese only. Other languages use your own TTS server if one is set
+            (choose &ldquo;My own TTS server&rdquo;, fill it in, save, then come back here), otherwise Edge voices.
+          </small>
         </>
       )}
 
