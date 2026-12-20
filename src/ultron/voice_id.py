@@ -33,6 +33,8 @@ THRESHOLD = float(os.environ.get("ULTRON_VOICE_ID", "0.25"))
 # this room), so the match gets better with use. Only clear matches teach it.
 LIVE = DIR / "owner-live.npy"
 LEARN_FROM = 0.40
+# Within a minute of a sure match (same conversation), the same speaker needs only this.
+TRUSTED_LINE = 0.15
 # ...and never drifts far from the voice setup, so nobody can slowly teach it theirs.
 MAX_DRIFT = 0.80  # the learned print must stay this similar to the set-up one
 MIN_SECONDS = 0.8  # shorter clips ("yes", "stop") can't be judged: let them through
@@ -224,13 +226,14 @@ def score(audio: np.ndarray) -> float | None:
     return s
 
 
-def is_owner(audio: np.ndarray) -> bool:
+def is_owner(audio: np.ndarray, line: float | None = None) -> bool:
     """True unless voice ID is on and this clearly isn't the owner speaking."""
+    line = THRESHOLD if line is None else line
     try:
         s = score(audio)
     except Exception as exc:  # a broken model must never make Ultron deaf
         log.warning("Voice ID failed: %s", exc)
         return True
     if s is not None:
-        log.info("Voice ID score %.2f (threshold %.2f)", s, THRESHOLD)
-    return s is None or s >= THRESHOLD
+        log.info("Voice ID score %.2f (threshold %.2f)", s, line)
+    return s is None or s >= line

@@ -295,3 +295,25 @@ def menu(text: str) -> str:
     if not multilingual():
         return text
     return _MENU.get(primary(), {}).get(text, text)
+
+
+# What counts as "the user asked for this" in their own words, for the tools that
+# only act when asked (assistant_tools._asked). The upstream patterns are English
+# and Hindi only. Found live: "10分钟的Timer" was refused as "not asked for".
+INTENT_EXTRA = {
+    "remind": (
+        r"提醒|叫我|闹钟|鬧鐘|计时|計時|定时|倒计时|倒數|分钟后|分鐘後|小时后|小時後|(?<![a-z])timer(?![a-z])|"
+        r"タイマー|リマインド|知らせて|起こして|アラーム|分後|時間後|"
+        r"temporizador|recu[eé]rdame|av[ií]same|alarma|despi[eé]rtame"
+    ),
+    "remember": (
+        r"记住|記住|记下|記下|别忘了|別忘了|覚えて|おぼえて|メモして|忘れないで|"
+        r"(?<![a-z])recuerda(?![a-z])|ap[uú]ntalo|no olvides|guarda (esto|eso)"
+    ),
+    "forget": r"忘掉|忘记|忘記|删除|刪除|删掉|刪掉|忘れて|削除|消して|(?<![a-z])olvida(?![a-z])|(?<![a-z])borra(?![a-z])|(?<![a-z])elimina(?![a-z])",  # noqa: E501
+    "screen": (
+        r"屏幕|螢幕|画面|窗口|視窗|看看这|看看這|这是什么|這是什麼|"
+        r"スクリーン|これは何|見て|(?<![a-z])pantalla(?![a-z])|(?<![a-z])ventana(?![a-z])|qu[eé] es esto|mira esto"  # noqa: E501
+    ),
+    "clipboard": r"剪贴板|剪貼簿|复制|複製|粘贴|貼上|クリップボード|コピー|貼り付け|portapapeles|(?<![a-z])copia(?![a-z])|(?<![a-z])pega(?![a-z])",  # noqa: E501
+}

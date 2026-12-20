@@ -2456,7 +2456,11 @@ def ultron_presence_set(request: Request, body: dict[str, Any]) -> dict[str, Any
 
 @ultron_router.get("/v1/ultron/events")
 def ultron_events(
-    request: Request, client: str = "hud", listening: bool = False, talk: bool = False
+    request: Request,
+    client: str = "hud",
+    listening: bool = False,
+    talk: bool = False,
+    standby: bool = False,
 ) -> dict[str, Any]:
     """Reminders / morning brief waiting to be spoken. The HUD reports when it
     is listening so the background desktop app pauses its own mic (no double answers)."""
@@ -2467,8 +2471,11 @@ def ultron_events(
 
     if client == "hud" and listening:
         assistant_tools._HUD_LISTENING["at"] = _time.time()
-    if client == "hud" and talk:
-        assistant_tools._HUD_TALK["at"] = _time.time()
+    if client == "hud":
+        if talk:
+            assistant_tools._HUD_TALK["at"] = _time.time()
+        elif standby:  # the PC window went to standby or closed: off at once
+            assistant_tools._HUD_TALK["at"] = 0.0
     # A HUD tab that isn't listening leaves events for the desktop app to speak.
     take = client != "hud" or listening
     from ultron import owner_lock
@@ -2477,7 +2484,9 @@ def ultron_events(
     return {
         "events": assistant_tools.pop_events() if take else [],
         "hud_listening": _time.time() - assistant_tools._HUD_LISTENING["at"] < 8,
-        "hud_talk": _time.time() - assistant_tools._HUD_TALK["at"] < 8,
+        # A window in the background polls about once a minute (browser timer
+        # throttling): found live, talk mode flipped off whenever another app was on top.
+        "hud_talk": _time.time() - assistant_tools._HUD_TALK["at"] < 150,
         "look": sentinel_mode.look(),
         "restart_at": _RESTART["at"],
         "voice_setup_at": _VOICE_SETUP["at"],

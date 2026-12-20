@@ -620,8 +620,18 @@ class Mouth:
             except Exception:
                 pass
 
-    def echo(self, heard: str) -> bool:
-        """True when the mic only caught Ultron's own recent words (the desktop mic has no echo cancelling)."""
+    def echo(self, heard: str, started: float | None = None) -> bool:
+        """True when the mic only caught Ultron's own recent words.
+
+        Only if Ultron was talking when the recording began (or had just stopped):
+        found live, the user repeating Ultron's own hint ("Say show the report")
+        a few seconds later was thrown away as Ultron's echo."""
+        if (
+            started is not None
+            and not self.speaking
+            and started > self.last_spoke + 1.0
+        ):
+            return False
         return is_echo(heard, [t for at, t in self.said if time.time() - at < 20])
 
     @property
@@ -1198,6 +1208,7 @@ class Ears:
         follow: bool = False,
         talk: bool = False,
     ) -> None:
+        started = time.time() - len(frames) * CHUNK / SR
         audio = self._record(stream, frames, noise)
         if audio is None:
             self.app.set_state("idle")
@@ -1230,12 +1241,19 @@ class Ears:
                 self.app.mouth.say(lang.ack(heard.lang if text else None))
                 self.app.conversing = True
             return
-        if not voice_id.is_owner(audio):
+        # Found live: short sentences right after a clear match scored 0.23 and were
+        # turned away. Within a minute of a sure match, a lower line is enough.
+        trusted = time.time() - self.app.owner_at < 60
+        if not voice_id.is_owner(
+            audio, line=voice_id.TRUSTED_LINE if trusted else None
+        ):
             log.info("Ignored: not the owner's voice")
             return
+        if voice_id.active():
+            self.app.owner_at = time.time()
         if _LEARN.search(text):
             open_hud()
-        if self.app.mouth.echo(text):
+        if self.app.mouth.echo(text, started):
             log.info("Ignored: Ultron's own voice")
             return
         if _STOP.match(text) or lang.STOP_INTL.match(text):
@@ -1639,9 +1657,8 @@ class UltronApp:
         self.brain = Brain(self.mouth)
         self.ears = Ears(self)
         self.hud_listening = False
-        self.hud_talk = (
-            False  # Ultron's window is open and visible: no wake word needed
-        )
+        self.hud_talk = False  # Ultron's window is open: no wake word needed
+        self.owner_at = 0.0  # last time the voiceprint matched you
         self.pilot = ""  # Pilot mode's status while it is on ("" = off)
         self.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
         self.conversing = False

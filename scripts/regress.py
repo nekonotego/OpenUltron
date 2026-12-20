@@ -22,7 +22,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / ".regress-baseline.txt"  # local only (.git/info/exclude)
 REPO = "codeWithNitish01/OpenUltron"
-API, HUD = "http://127.0.0.1:8001", "http://localhost:5174"
+
+
+def _port(name: str, default: int) -> int:
+    """The port this install really uses (written by Ultron at start), else default.
+    Found live: the desktop install runs on 8000/5173, so a fixed 8001 always failed."""
+    try:
+        return int(json.loads((Path.home() / ".openjarvis" / name).read_text())["port"])
+    except Exception:
+        return default
+
+
+API = f"http://127.0.0.1:{_port('server.json', 8001)}"
+HUD = f"http://localhost:{_port('frontend.json', 5174)}"
 PY = str(ROOT / ".venv" / "Scripts" / "python.exe")
 problems: list[str] = []
 
@@ -153,14 +165,14 @@ def sanity() -> None:
 def live() -> None:
     print("Live (running Ultron)")
     code, _ = http("/health")
-    check("API health :8001", code == 200)
+    check(f"API health :{API.rsplit(':', 1)[1]}", code == 200)
     if code != 200:
         return
     try:
         with urllib.request.urlopen(HUD + "/ultron", timeout=10) as r:
-            check("HUD :5174", r.status == 200)
+            check(f"HUD :{HUD.rsplit(':', 1)[1]}", r.status == 200)
     except OSError as e:
-        check("HUD :5174", False, str(e))
+        check(f"HUD :{HUD.rsplit(':', 1)[1]}", False, str(e))
     for route in ("apps", "actions", "events", "bugbounty"):
         check(f"GET /v1/ultron/{route}", http(f"/v1/ultron/{route}")[0] == 200)
     # security guards (403 = blocked); 5173 is the trading bot's UI

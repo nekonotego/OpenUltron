@@ -178,7 +178,15 @@ NAMES = {t["function"]["name"] for t in TOOLS}
 
 
 def _asked(said: str, pattern: str) -> bool:
-    return re.search(pattern, said or "", re.I) is not None
+    if re.search(pattern, said or "", re.I):
+        return True
+    # The same intent in Chinese, Japanese or Spanish (ultron.lang.INTENT_EXTRA),
+    # keyed by the pattern's first English word: "\\b(remind|..." -> "remind".
+    from ultron import lang
+
+    m = re.match(r"\\b\((\w+)", pattern)
+    extra = lang.INTENT_EXTRA.get(m.group(1)) if m else None
+    return bool(extra and re.search(extra, said or "", re.I))
 
 
 def _untrusted(source: str, data: Any) -> dict[str, Any]:

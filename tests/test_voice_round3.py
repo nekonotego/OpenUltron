@@ -1,7 +1,9 @@
 """Round 3: crash fix (wake word in its own process), AEC with a backlog, the
 "said to me?" judge, GPU-memory model choice, per-language lines, samples, dictation."""
 
+import collections
 import json
+import queue
 import time
 from pathlib import Path
 
@@ -406,3 +408,86 @@ def test_learned_voiceprint_cannot_drift_away(monkeypatch, tmp_path):
 def test_talk_mode_without_voiceprint_needs_the_addressed_check():
     src = Path(d.__file__).read_text(encoding="utf-8")
     assert "follow=not voice_id.active()" in src
+
+
+def test_echo_only_while_ultron_could_be_heard():
+    m = d.Mouth.__new__(d.Mouth)
+    m.said = collections.deque(
+        [(time.time() - 5, "Say show the report to see every check.")]
+    )
+    m.busy, m.last_spoke = False, time.time() - 4
+    m.q, m.ready = queue.Queue(), queue.Queue()
+    said = "Say show the report to see every check."
+    assert (
+        m.echo(said, started=time.time() - 3.5) is True
+    )  # began 1 s after: could be echo
+    assert m.echo(said, started=time.time() - 1) is False  # began 3 s after it stopped
+
+
+def test_trusted_line_right_after_a_sure_match(monkeypatch):
+    from ultron import voice_id as v
+
+    monkeypatch.setattr(v, "score", lambda a: 0.2)
+    assert not v.is_owner(np.zeros(10))
+    assert v.is_owner(np.zeros(10), line=v.TRUSTED_LINE)
+
+
+def test_talk_mode_survives_background_and_stops_on_standby():
+    import types
+
+    from ultron.server import assistant_tools
+    from ultron.server import ultron_brain as b
+
+    req = types.SimpleNamespace(headers={})
+    orig = b._check
+    b._check = lambda *a, **k: None
+    try:
+        b.ultron_events(req, client="hud", talk=True)
+        assistant_tools._HUD_TALK["at"] -= 60  # a throttled background window
+        assert b.ultron_events(req, client="desktop")["hud_talk"] is True
+        b.ultron_events(req, client="hud")  # e.g. the phone: no change
+        assert b.ultron_events(req, client="desktop")["hud_talk"] is True
+        b.ultron_events(req, client="hud", standby=True)
+        assert b.ultron_events(req, client="desktop")["hud_talk"] is False
+    finally:
+        b._check = orig
+        assistant_tools._HUD_TALK["at"] = 0
+
+
+@pytest.mark.parametrize(
+    "said,pattern",
+    [
+        ("10分钟的Timer。", "remind"),
+        ("帮我设一个十分钟的计时", "remind"),
+        ("五分後に知らせて", "remind"),
+        ("pon un temporizador de diez minutos", "remind"),
+        ("记住我喜欢喝茶", "remember"),
+        ("把那条忘掉", "forget"),
+        ("看看这个屏幕", "screen"),
+        ("把剪贴板的内容读一下", "clipboard"),
+    ],
+)
+def test_guarded_tools_understand_every_language(said, pattern):
+    # Found live: "10分钟的Timer" -> "Only set reminders the user asked for."
+    from ultron.server import assistant_tools as at
+
+    patterns = {
+        "remind": r"\b(remind|reminder|alarm|wake me|alert me|yaad dila|notify me)\b",
+        "remember": r"\b(remember|don'?t forget|note (that|down)|keep in mind|yaad rakh|save (this|that))\b",  # noqa: E501
+        "forget": r"\b(forget|delete|remove|erase|bhool)\b",
+        "screen": r"\b(screen|display|monitor|window|looking at|on my (pc|laptop|computer)|dekh|see this|what('s| is) this)\b",  # noqa: E501
+        "clipboard": r"\b(clipboard|copied|copy|paste)\b",
+    }
+    assert at._asked(said, patterns[pattern])
+    # and it still doesn't fire on unrelated words
+    assert not at._asked("今天天气怎么样", patterns[pattern])
+
+
+def test_remember_words_never_count_as_forget():
+    from ultron.server import assistant_tools as at
+
+    assert not at._asked("记住这个", r"\b(forget|delete|remove|erase|bhool)\b")
+    assert not at._asked(
+        "忘掉这个",
+        r"\b(remember|don'?t forget|note (that|down)|keep in mind|yaad rakh|save (this|that))\b",  # noqa: E501
+    )

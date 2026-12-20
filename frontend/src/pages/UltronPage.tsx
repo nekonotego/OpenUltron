@@ -754,7 +754,8 @@ export function UltronPage() {
       );
       return;
     }
-    if (!streamRef.current) return go('idle');
+    // Listening through the PC app: after a reply, back to listening, not standby.
+    if (!streamRef.current) return go(settingsRef.current.ears === 'desktop' ? 'listening' : 'idle');
     go('listening');
     if (settingsRef.current.ears === 'whisper' || !startRecognition()) startRecorder();
   }, [go, startRecognition, startRecorder]);
@@ -1068,9 +1069,10 @@ export function UltronPage() {
       // Talk mode: the PC app answers without the wake word while this window is
       // open and not on standby (covered by other windows counts as open: found live,
       // switching apps turned it off). Click the core for standby.
-      const talk =
-        settingsRef.current.ears === 'desktop' && !onPhone() && phaseRef.current !== 'idle' ? 1 : 0;
-      fetch(`${hub()}/v1/ultron/events?client=hud&listening=${listening}&talk=${talk}`, { headers: authHeaders() })
+      const pcEars = settingsRef.current.ears === 'desktop' && !onPhone();
+      const talk = pcEars && phaseRef.current !== 'idle' ? 1 : 0;
+      const standby = pcEars && !talk ? 1 : 0; // only this PC window turns talk mode off
+      fetch(`${hub()}/v1/ultron/events?client=hud&listening=${listening}&talk=${talk}&standby=${standby}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d?.look === 'humanoid' || d?.look === 'orb') setLookState(d.look);
@@ -1242,9 +1244,16 @@ export function UltronPage() {
     else void startMic();
   }, [go, interrupt, resume, say, startMic, stopMic, t]);
 
-  // Listening through the PC app: start listening as soon as the window opens.
+  // Listening through the PC app: start listening as soon as the window opens, and
+  // turn talk mode off when it closes (else it would last until the server times it out).
   useEffect(() => {
     if (settingsRef.current.ears === 'desktop' && !onPhone() && phaseRef.current === 'idle') go('listening');
+    const bye = () => {
+      if (settingsRef.current.ears !== 'desktop' || onPhone()) return;
+      fetch(`${hub()}/v1/ultron/events?client=hud&standby=1`, { headers: authHeaders(), keepalive: true }).catch(() => undefined);
+    };
+    window.addEventListener('pagehide', bye);
+    return () => window.removeEventListener('pagehide', bye);
   }, [go]);
 
   const sendTyped = (e: React.FormEvent) => {
