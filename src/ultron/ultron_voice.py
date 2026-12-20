@@ -17,11 +17,14 @@ Tune the Ultron voice with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import io
 import json
 import os
 import re
 import threading
+import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -60,7 +63,7 @@ EDGE_DEFAULTS = {
     "hi": "hi-IN-SwaraNeural",
 }
 LANGS = tuple(EDGE_DEFAULTS)
-PROVIDERS = ("ultron", "edge", "custom", "elevenlabs")
+PROVIDERS = ("ultron", "edge", "custom", "elevenlabs", "sbv2")
 _ES_WORDS = set(
     "el la los las que de y en un una es por para con no se lo como pero muy está "
     "estoy hola gracias sí también ahora hoy tengo tienes puedo puedes".split()
@@ -101,8 +104,11 @@ def _defaults() -> dict[str, Any]:
         "provider": "ultron",
         "effect": None,  # None: the Ultron voice gets the effect, the others are clean
         "edge": {lang: "" for lang in LANGS},  # "" = auto (EDGE_DEFAULTS)
-        "custom": {"url": "", "voice": "", "model": "", "api_key": ""},
+        # langs: "ja" or "ja,zh" = this voice speaks only those; the rest use Edge
+        "custom": {"url": "", "voice": "", "model": "", "api_key": "", "langs": ""},
         "elevenlabs": {"voice_id": "", "model": "", "api_key": ""},
+        # A local Style-Bert-VITS2 folder, started only when first needed (see _sbv2)
+        "sbv2": {"dir": "", "model": "", "style": "", "langs": "ja", "port": "5000"},
     }
 
 
@@ -120,7 +126,7 @@ def settings() -> dict[str, Any]:
     eff = saved.get("effect")
     if isinstance(eff, (int, float)) and not isinstance(eff, bool):
         out["effect"] = max(0.0, min(2.0, float(eff)))
-    for group in ("edge", "custom", "elevenlabs"):
+    for group in ("edge", "custom", "elevenlabs", "sbv2"):
         part = saved.get(group)
         if isinstance(part, dict):
             for k in out[group]:
@@ -156,7 +162,7 @@ def save_settings(new: dict[str, Any]) -> dict[str, Any]:
     }
     if merged["provider"] not in PROVIDERS:
         raise ValueError("unknown voice provider")
-    for group in ("edge", "custom", "elevenlabs"):
+    for group in ("edge", "custom", "elevenlabs", "sbv2"):
         part = dict(old[group])
         incoming = new.get(group) if isinstance(new.get(group), dict) else {}
         for k in part:
@@ -168,6 +174,8 @@ def save_settings(new: dict[str, Any]) -> dict[str, Any]:
             else:
                 part[k] = v.strip()[:500]
         merged[group] = part
+    if merged["sbv2"]["port"] and not merged["sbv2"]["port"].isdigit():
+        raise ValueError("the Style-Bert-VITS2 port must be a number")
     url = merged["custom"]["url"]
     if url and not re.match(r"^https?://", url, re.I):
         raise ValueError("the TTS server address must start with http:// or https://")
@@ -315,7 +323,15 @@ def synth(
         and len(re.findall(r"\w+", text)) <= 3
     ):
         lang = hint
-    if provider == "custom":
+    group = s.get(provider) if provider in ("custom", "sbv2") else None
+    only = [x.strip() for x in (group or {}).get("langs", "").split(",") if x.strip()]
+    if group is not None and only and lang not in only:
+        # this voice speaks only some languages (e.g. a Japanese-only character):
+        # the rest use the Edge voice picked for that language
+        data = _edge(text, s["edge"].get(lang) or EDGE_DEFAULTS[lang])
+    elif provider == "sbv2":
+        data = _sbv2(text, s["sbv2"], lang)
+    elif provider == "custom":
         data = _custom(text, s["custom"], lang)
     elif provider == "elevenlabs":
         data = _elevenlabs(text, s["elevenlabs"])
@@ -340,6 +356,95 @@ def synth(
         )
         x = audio.mean(axis=1) if audio.ndim > 1 else audio
         return x.astype(np.float32), sr
+
+
+# -- Style-Bert-VITS2, started on demand ------------------------------------------------
+_SBV2: dict[str, Any] = {"proc": None}
+_SBV2_LOCK = threading.Lock()
+_SBV2_LANG = {"ja": "JP", "zh": "ZH", "en": "EN"}
+
+
+def _port_open(port: int) -> bool:
+    import socket
+
+    with socket.socket() as sock:
+        sock.settimeout(0.3)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _sbv2_up(cfg: dict[str, str]) -> int:
+    """Make sure the Style-Bert-VITS2 server is running; start it, hidden, if not.
+
+    It runs from its own folder with its own environment: <dir>\\.venv\\Scripts\\pythonw.exe
+    server_fastapi.py --cpu. pythonw plus CREATE_NO_WINDOW: no console window ever.
+    Loading the model takes a while, so the first sentence waits up to two minutes."""
+    import subprocess
+
+    port = int(cfg.get("port") or 5000)
+    if _port_open(port):
+        return port
+    with _SBV2_LOCK:
+        if _port_open(port):
+            return port
+        proc = _SBV2["proc"]
+        if proc is None or proc.poll() is not None:
+            root = Path(cfg.get("dir", ""))
+            exe = (
+                root
+                / ".venv"
+                / ("Scripts/pythonw.exe" if os.name == "nt" else "bin/python")
+            )
+            if not (exe.is_file() and (root / "server_fastapi.py").is_file()):
+                raise RuntimeError(
+                    f"Style-Bert-VITS2 not found in {root} (needs .venv and server_fastapi.py)"
+                )
+            _SBV2["proc"] = subprocess.Popen(  # noqa: S603 - fixed program in the user's folder
+                [str(exe), "server_fastapi.py", "--cpu"],
+                cwd=str(root),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        end = time.time() + 120
+        while time.time() < end:
+            if _port_open(port):
+                return port
+            if _SBV2["proc"].poll() is not None:
+                raise RuntimeError("Style-Bert-VITS2 stopped while starting")
+            time.sleep(0.5)
+    raise TimeoutError("Style-Bert-VITS2 did not start within two minutes")
+
+
+def _sbv2(text: str, cfg: dict[str, str], lang: str) -> bytes:
+    import httpx
+
+    port = _sbv2_up(cfg)
+    params = {
+        "text": text,
+        "model_name": cfg.get("model", ""),
+        "language": _SBV2_LANG.get(lang, "JP"),
+    }
+    if cfg.get("style"):
+        params["style"] = cfg["style"]
+    r = httpx.get(f"http://127.0.0.1:{port}/voice", params=params, timeout=60)
+    r.raise_for_status()
+    return r.content
+
+
+def stop_servers() -> None:
+    """Stop a voice server Ultron started (call on quit). One we found running stays."""
+    proc = _SBV2.get("proc")
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+    _SBV2["proc"] = None
+
+
+atexit.register(stop_servers)
 
 
 def wav_bytes(

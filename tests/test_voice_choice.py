@@ -167,3 +167,122 @@ def test_voice_routes(home, calls):
     r = c.post("/v1/ultron/speak", json={"text": "こんにちは。"})
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
     assert calls[-1][1] == "ja-JP-AoiNeural"
+
+
+def _wav() -> bytes:
+    import io
+
+    import numpy as np
+    import soundfile as sf
+
+    buf = io.BytesIO()
+    sf.write(buf, np.zeros(240, np.float32), 24000, format="WAV")
+    return buf.getvalue()
+
+
+def test_voice_for_some_languages_only_rest_edge(home, monkeypatch):
+    # The user's own change, merged: custom.langs = "ja" -> only Japanese uses it
+    uv.save_settings(
+        {
+            "provider": "custom",
+            "custom": {"url": "http://127.0.0.1:9/v1/audio/speech", "langs": "ja"},
+        }
+    )
+    used = []
+    monkeypatch.setattr(
+        uv, "_custom", lambda text, c, lang: used.append(("custom", lang)) or _wav()
+    )
+    monkeypatch.setattr(
+        uv, "_edge", lambda text, voice, *a: used.append(("edge", voice)) or _wav()
+    )
+    uv.synth("こんにちは。")
+    uv.synth("你好。")
+    assert used[0] == ("custom", "ja") and used[1] == ("edge", uv.EDGE_DEFAULTS["zh"])
+    assert uv.settings()["custom"]["langs"] == "ja"
+
+
+def test_sbv2_starts_hidden_once_and_stops_on_quit(home, monkeypatch, tmp_path):
+    import subprocess
+
+    root = tmp_path / "sbv2"
+    exe = (
+        root / ".venv" / ("Scripts/pythonw.exe" if uv.os.name == "nt" else "bin/python")
+    )
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    (root / "server_fastapi.py").write_text("")
+    uv.save_settings(
+        {
+            "provider": "sbv2",
+            "sbv2": {
+                "dir": str(root),
+                "model": "mymodel",
+                "style": "Happy",
+                "langs": "ja",
+            },
+        }
+    )
+
+    started = []
+
+    class Proc:
+        def __init__(self, args, **kw):
+            started.append((args, kw))
+            self.alive = True
+
+        def poll(self):
+            return None if self.alive else 0
+
+        def terminate(self):
+            self.alive = False
+
+        def wait(self, timeout=None):
+            return 0
+
+    up = {"v": False}
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda args, **kw: (up.update(v=True), Proc(args, **kw))[1]
+    )
+    monkeypatch.setattr(uv, "_port_open", lambda port: up["v"])
+    got = {}
+
+    def get(url, params, timeout):
+        got.update(url=url, params=params)
+        import httpx
+
+        return httpx.Response(200, content=_wav(), request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(
+        uv.httpx if hasattr(uv, "httpx") else __import__("httpx"), "get", get
+    )
+    monkeypatch.setattr(uv, "_edge", lambda *a, **k: _wav())
+    uv.synth("こんにちは。")
+    uv.synth("お元気ですか。")
+    uv.synth("Hello.")  # not Japanese: Edge, no server needed
+    assert len(started) == 1  # started once
+    args, kw = started[0]
+    assert args[1:] == ["server_fastapi.py", "--cpu"] and kw["cwd"] == str(root)
+    assert kw["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    assert got["url"] == "http://127.0.0.1:5000/voice"
+    assert got["params"] == {
+        "text": "お元気ですか。",
+        "model_name": "mymodel",
+        "language": "JP",
+        "style": "Happy",
+    }
+    proc = uv._SBV2["proc"]
+    uv.stop_servers()
+    assert proc.alive is False and uv._SBV2["proc"] is None
+
+
+def test_sbv2_missing_folder_is_a_clear_error(home, tmp_path):
+    uv.save_settings(
+        {
+            "provider": "sbv2",
+            "sbv2": {"dir": str(tmp_path / "nope"), "model": "m", "port": "59999"},
+        }
+    )
+    with pytest.raises(RuntimeError, match="not found"):
+        uv._sbv2_up(uv.settings()["sbv2"])
+    with pytest.raises(ValueError):
+        uv.save_settings({"sbv2": {"port": "abc"}})

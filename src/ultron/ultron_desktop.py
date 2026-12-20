@@ -580,6 +580,18 @@ def is_barge_in(heard: str, said: list[str]) -> bool:
     return len(words) >= 3 and sum(w in spoken for w in words) < 0.3 * len(words)
 
 
+def _stop_voice_servers() -> None:
+    """Stop the on-demand voice server (Style-Bert-VITS2), if this process started one."""
+    import sys
+
+    mod = sys.modules.get("ultron.ultron_voice")
+    if mod is not None:
+        try:
+            mod.stop_servers()
+        except Exception:
+            log.warning("Voice server not stopped", exc_info=True)
+
+
 class Mouth:
     """Speaks sentences in order on its own thread; stop() cuts it off at once."""
 
@@ -1025,6 +1037,7 @@ class Ears:
 
     def _stuck(self) -> None:
         log.error("Microphone did not come back in 45 s; restarting Ultron")
+        _stop_voice_servers()
         logging.shutdown()
         os._exit(4)  # nonzero: the watchdog starts a fresh process
 
@@ -1737,6 +1750,7 @@ class UltronApp:
             time.sleep(0.2)
         log.info("Restarting on request")
         stop_services()
+        _stop_voice_servers()  # a voice server Ultron started on demand
         stop_server()
         os._exit(3)  # nonzero: the watchdog restarts us
 
@@ -1872,6 +1886,7 @@ class UltronApp:
     def quit(self, icon, _item) -> None:
         self.mouth.stop()
         stop_services()
+        _stop_voice_servers()  # a voice server Ultron started on demand
         self.done = True
         icon.stop()
 

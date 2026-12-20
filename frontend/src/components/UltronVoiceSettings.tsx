@@ -7,13 +7,14 @@ import { hub } from '../lib/phone';
  * per language, your own TTS server (Shengfang or any OpenAI-style /v1/audio/speech), or ElevenLabs.
  * Saved on the PC, so the desktop app's wake-word voice and Telegram voice notes use it too.
  */
-type Provider = 'ultron' | 'edge' | 'custom' | 'elevenlabs';
+type Provider = 'ultron' | 'edge' | 'custom' | 'elevenlabs' | 'sbv2';
 type Lang = 'en' | 'zh' | 'ja' | 'es' | 'ko' | 'hi';
 type VoiceSettings = {
   provider: Provider;
   effect: number | null;
   edge: Record<Lang, string>;
-  custom: { url: string; voice: string; model: string; has_key: boolean };
+  custom: { url: string; voice: string; model: string; langs: string; has_key: boolean };
+  sbv2: { dir: string; model: string; style: string; langs: string; port: string };
   elevenlabs: { voice_id: string; model: string; has_key: boolean };
   has_env_key: { custom: boolean; elevenlabs: boolean };
   url_from_env: boolean;
@@ -73,7 +74,8 @@ export function UltronVoiceSettings() {
       provider: v.provider,
       effect: v.effect,
       edge: v.edge,
-      custom: { url: v.custom.url, voice: v.custom.voice, model: v.custom.model, api_key: keys.custom },
+      custom: { url: v.custom.url, voice: v.custom.voice, model: v.custom.model, langs: v.custom.langs, api_key: keys.custom },
+      sbv2: v.sbv2,
       elevenlabs: { voice_id: v.elevenlabs.voice_id, model: v.elevenlabs.model, api_key: keys.elevenlabs },
     };
     const r = await fetch(`${hub()}/v1/ultron/voice/settings`, {
@@ -108,6 +110,13 @@ export function UltronVoiceSettings() {
   };
 
   const effect = v.effect ?? (v.provider === 'ultron' ? 1 : 0);
+  const langsField = (value: string, onChange: (langs: string) => void) => (
+    <label>
+      Only for languages
+      <input value={value} placeholder="e.g. ja (empty = all); the rest use Edge voices"
+        onChange={(e) => onChange(e.target.value)} />
+    </label>
+  );
   const keyField = (which: 'custom' | 'elevenlabs', label: string) => (
     <label>
       {label}
@@ -126,6 +135,7 @@ export function UltronVoiceSettings() {
           <option value="edge">Edge neural voices (free; pick one per language)</option>
           <option value="custom">My own TTS server (Shengfang, or any /v1/audio/speech)</option>
           <option value="elevenlabs">ElevenLabs (API key)</option>
+          <option value="sbv2">Style-Bert-VITS2 on this PC (started when needed)</option>
         </select>
       </label>
 
@@ -175,6 +185,34 @@ export function UltronVoiceSettings() {
               onChange={(e) => set({ custom: { ...v.custom, model: e.target.value } })} />
           </label>
           {keyField('custom', 'API key (if the server needs one)')}
+          {langsField(v.custom.langs, (langs) => set({ custom: { ...v.custom, langs } }))}
+        </>
+      )}
+
+      {v.provider === 'sbv2' && (
+        <>
+          <label>
+            Style-Bert-VITS2 folder
+            <input value={v.sbv2.dir} placeholder="C:\…\sbv2 (has .venv and server_fastapi.py)"
+              onChange={(e) => set({ sbv2: { ...v.sbv2, dir: e.target.value } })} />
+          </label>
+          <label>
+            Model name
+            <input value={v.sbv2.model} placeholder="a folder in model_assets"
+              onChange={(e) => set({ sbv2: { ...v.sbv2, model: e.target.value } })} />
+          </label>
+          <label>
+            Style
+            <input value={v.sbv2.style} placeholder="optional (Neutral)"
+              onChange={(e) => set({ sbv2: { ...v.sbv2, style: e.target.value } })} />
+          </label>
+          <label>
+            Port
+            <input value={v.sbv2.port} inputMode="numeric"
+              onChange={(e) => set({ sbv2: { ...v.sbv2, port: e.target.value } })} />
+          </label>
+          {langsField(v.sbv2.langs, (langs) => set({ sbv2: { ...v.sbv2, langs } }))}
+          <small>Starts hidden the first time it is needed (the first sentence can take a minute) and stops when Ultron quits.</small>
         </>
       )}
 
