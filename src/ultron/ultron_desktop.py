@@ -1849,6 +1849,10 @@ def watchdog() -> None:
         )
         if rc == 0:
             return
+        if rc == 4:  # the mic did not come back (see Ears._stuck): not a crash
+            log.warning("Restarting Ultron to get the microphone back")
+            time.sleep(10)  # an unplugged mic: try again calmly, without giving up
+            continue
         now = time.time()
         crashes = [t for t in crashes if now - t < 300] + [now]
         log.error("Ultron desktop exited with code %#x; restarting", rc & 0xFFFFFFFF)
