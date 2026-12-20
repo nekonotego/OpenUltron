@@ -719,8 +719,38 @@ class Brain:
         self.mouth = mouth
         self.history: list[dict] = []
 
+    @staticmethod
+    def _share(role: str, text: str) -> None:
+        """Put one line in the chat the window and the phone show (in the background).
+        Ids start with pc-desk-, so the window knows these came from the PC app."""
+        import uuid
+
+        def post() -> None:
+            try:
+                httpx.post(
+                    f"{API}/v1/ultron/history",
+                    json={
+                        "entries": [
+                            {
+                                "id": f"pc-desk-{uuid.uuid4()}",
+                                "ts": time.time(),
+                                "role": role,
+                                "text": text,
+                                "from": "pc",
+                            }
+                        ]
+                    },
+                    timeout=5,
+                )
+            except Exception as exc:
+                log.info("Chat line not shared: %s", exc)
+
+        if text.strip():
+            threading.Thread(target=post, daemon=True, name="ultron-share").start()
+
     def ask(self, text: str, on_text=None) -> str:
         self.history.append({"role": "user", "content": text})
+        self._share("user", text)
         messages = [
             {"role": "system", "content": self.SYSTEM + lang.reply_rule()},
             {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
@@ -756,6 +786,7 @@ class Brain:
             self.mouth.say(_persona(pending))
         # History goes back to the cloud, so it keeps "my creator" (no name).
         self.history.append({"role": "assistant", "content": full.strip()})
+        self._share("ultron", _persona(full.strip()))
         return full
 
 

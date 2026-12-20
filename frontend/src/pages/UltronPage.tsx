@@ -57,7 +57,9 @@ const KOKORO_VOICES = [
 
 type Settings = {
   accent: Accent;
-  ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
+  // desktop = the PC app's ears (GPU Whisper, every language you speak, wake word, voice
+  // lock); browser = Edge/Chrome cloud recognition, one language; whisper = server Whisper
+  ears: 'desktop' | 'browser' | 'whisper';
   lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'zh-CN' | 'ja-JP' | 'es-ES';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
@@ -76,7 +78,7 @@ type Settings = {
 
 const DEFAULTS: Settings = {
   accent: 'ultron',
-  ears: 'browser',
+  ears: 'desktop',
   lang: 'zh-CN', // this fork: Chinese first
   engine: 'ultron',
   browserVoice: '',
@@ -126,6 +128,8 @@ function loadSettings(): Settings {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
     // Ultron -> Ultron: move old saved settings onto Ultron's voice and colour once.
     if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
+    // This fork: listen through the PC app (GPU, all languages) once, for everyone.
+    if (saved.earsV !== 2) Object.assign(saved, { earsV: 2, ears: 'desktop' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     return { ...DEFAULTS, ...saved };
@@ -1037,6 +1041,23 @@ export function UltronPage() {
     [go, playBrowser, playKokoro, resume, say],
   );
 
+  // What the PC app heard and answered (it speaks itself; this window shows the text).
+  const deskSeen = useRef<Set<string> | null>(null);
+  const showDesktopTurns = useCallback(async () => {
+    const entries = await fetchHistory(20);
+    const desk = entries.filter((e) => e.id.startsWith('pc-desk-'));
+    if (deskSeen.current === null) {
+      deskSeen.current = new Set(desk.map((e) => e.id)); // older ones are already in the log
+      return;
+    }
+    for (const e of desk) {
+      if (deskSeen.current.has(e.id)) continue;
+      deskSeen.current.add(e.id);
+      say({ role: e.role, text: e.text, meta: 'PC' });
+      historyRef.current.push({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text });
+    }
+  }, [say]);
+
   // Reminders and the morning brief. While this page is listening it speaks
   // them and the background desktop app keeps its mic off (no double answers).
   useEffect(() => {
@@ -1056,6 +1077,7 @@ export function UltronPage() {
           const va = d?.vision_at ?? 0;
           if (visionSeen.current >= 0 && va > visionSeen.current) setVision(!!d?.vision_on);
           visionSeen.current = va;
+          if (settingsRef.current.ears === 'desktop' && !onPhone()) void showDesktopTurns();
           for (const ev of d?.events ?? []) {
             if (phaseRef.current === 'idle' || phaseRef.current === 'listening') void announce(ev.text);
             else say({ role: 'system', text: ev.text });
@@ -1067,7 +1089,7 @@ export function UltronPage() {
     tick(); // at once, so the saved look (orb or humanoid) shows on open
     const id = setInterval(tick, 4000);
     return () => clearInterval(id);
-  }, [announce, say]);
+  }, [announce, say, showDesktopTurns]);
 
   /** Shared by both ears: filter noise, apply the wake word, then answer. */
   const handleHeard = useCallback(
@@ -1205,9 +1227,14 @@ export function UltronPage() {
       phoneEarsRef.current = !phoneEarsRef.current;
       if (!phoneEarsRef.current) stopNative();
       resume();
+    } else if (settingsRef.current.ears === 'desktop' && !streamRef.current) {
+      // The PC app does the listening: this window only shows the conversation.
+      if (p === 'listening') return go('idle');
+      go('listening');
+      say({ role: 'system', text: t('Listening through the PC: say “Ultron” (奥创) first, in any of your languages.') });
     } else if (streamRef.current) stopMic();
     else void startMic();
-  }, [interrupt, resume, startMic, stopMic]);
+  }, [go, interrupt, resume, say, startMic, stopMic, t]);
 
   const sendTyped = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1581,7 +1608,7 @@ export function UltronPage() {
             <dt>{t('Speed')}</dt>
             <dd>{!stats ? 'connecting…' : stats.reply_ms ? `${(stats.reply_ms / 1000).toFixed(1)} s to first word` : 'no reply yet'}</dd>
             <dt>{t('Ears')}</dt>
-            <dd>{settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
+            <dd>{settings.ears === 'desktop' ? 'PC · GPU Whisper' : settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
             <dt>{t('Voice')}</dt>
             <dd>{settings.engine === 'ultron' ? 'Ultron' : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
             <dt>{t('Uptime')}</dt>
@@ -1839,6 +1866,7 @@ export function UltronPage() {
             <label>
               {t('Speech recognition')}
               <select value={settings.ears} onChange={(e) => update({ ears: e.target.value as Settings['ears'] })}>
+                <option value="desktop">{t('PC app (GPU, all your languages, voice lock; recommended)')}</option>
                 <option value="browser">{t('Instant (browser, live captions; audio goes to Microsoft/Google)')}</option>
                 <option value="whisper">{t('Private (local Whisper, ~2–4 s slower)')}</option>
               </select>

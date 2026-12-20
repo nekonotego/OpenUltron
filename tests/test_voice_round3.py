@@ -298,3 +298,26 @@ def test_stuck_mic_restarts_ultron(monkeypatch):
     ears = d.Ears.__new__(d.Ears)
     ears._stuck()
     assert codes == [4]  # nonzero: the watchdog starts a fresh process
+
+
+def test_desktop_turns_are_shared_with_the_window(monkeypatch):
+    posts = []
+    monkeypatch.setattr(
+        d.httpx, "post", lambda url, json, timeout: posts.append((url, json))
+    )
+
+    class Now:
+        def __init__(self, target, daemon, name):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(d.threading, "Thread", Now)
+    d.Brain._share("user", "奥创，现在几点")
+    d.Brain._share("ultron", "   ")  # nothing to show: not posted
+    assert len(posts) == 1
+    url, body = posts[0]
+    assert url.endswith("/v1/ultron/history")
+    e = body["entries"][0]
+    assert e["id"].startswith("pc-desk-") and e["role"] == "user" and e["from"] == "pc"

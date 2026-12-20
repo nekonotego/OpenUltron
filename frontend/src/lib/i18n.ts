@@ -13,6 +13,8 @@ export function uiLang(lang: string): UiLang {
 type Dict = Record<string, string>;
 
 const ZH: Dict = {
+  'PC app (GPU, all your languages, voice lock; recommended)': '电脑程序（GPU、你说的所有语言、声纹锁；推荐）',
+  'Listening through the PC: say “Ultron” (奥创) first, in any of your languages.': '先说「奥创」再说话，中英日西都可以。这个窗口通过电脑程序在听。',
   Transcript: '对话记录',
   'Press Space or tap the core, then speak. You can also type below.': '按空格键或点一下核心再说话，也可以在下面打字。',
   System: '系统',
@@ -91,6 +93,8 @@ const ZH: Dict = {
 };
 
 const JA: Dict = {
+  'PC app (GPU, all your languages, voice lock; recommended)': 'PC アプリ（GPU・話す言語すべて・声紋ロック；おすすめ）',
+  'Listening through the PC: say “Ultron” (奥创) first, in any of your languages.': 'PC アプリで聞いています。まず「ウルトロン」と呼んでから、どの言語でも話してください。',
   Transcript: '会話ログ',
   'Press Space or tap the core, then speak. You can also type below.': 'スペースキーを押すかコアをタップして話してください。下に入力することもできます。',
   System: 'システム',
@@ -153,6 +157,8 @@ const JA: Dict = {
 };
 
 const ES: Dict = {
+  'PC app (GPU, all your languages, voice lock; recommended)': 'App del PC (GPU, todos tus idiomas, bloqueo por voz; recomendado)',
+  'Listening through the PC: say “Ultron” (奥创) first, in any of your languages.': 'Escuchando con el PC: di primero «Ultron», en cualquiera de tus idiomas.',
   Transcript: 'Conversación',
   'Press Space or tap the core, then speak. You can also type below.': 'Pulsa Espacio o toca el núcleo y habla. También puedes escribir abajo.',
   System: 'Sistema',
