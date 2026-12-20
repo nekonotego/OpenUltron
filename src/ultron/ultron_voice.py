@@ -1,17 +1,28 @@
-"""Ultron's voice: a deep Edge neural voice plus a metallic, layered effect.
+"""Ultron's voice, used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
 
-Used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
+Which voice speaks is set in ~/.openjarvis/voice.json (the HUD's voice settings write it):
+
+* ``ultron``     - the default: a deep Edge neural voice plus a metallic, layered effect,
+                   with a matching male voice for Chinese, Japanese, Spanish, Korean and Hindi;
+* ``edge``       - any Microsoft Edge neural voice (free, online), one per language;
+* ``custom``     - your own TTS server (Shengfang or any other) with an OpenAI-style
+                   ``/v1/audio/speech`` endpoint; ULTRON_TTS_URL overrides its address;
+* ``elevenlabs`` - an ElevenLabs voice (needs an API key).
+
+The metallic effect can be put on any of them ("effect": 0 = clean, 1 = Ultron, 2 = heavy).
 ponytail: plain numpy/scipy filters (comb + doubling + ring mod), no DSP library.
-Tune with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX (0 = clean, 1 = default, 2 = heavy).
+Tune the Ultron voice with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX.
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import re
 import threading
+from typing import Any
 
 import numpy as np
 
@@ -29,6 +40,163 @@ _HINGLISH = set(
     "mujhe aapka aapki aapko kaise kaisa kab kahan yeh woh mein ka ki ke ko se ne lekin "
     "kyunki bahut zyada thoda thodi chahiye sakta sakte hoga hogi baad pehle aaj kal".split()
 )
+
+
+# Ultron's own voice in other languages: deep male neural voices, same effect on top.
+ULTRON_VOICES = {
+    "zh": "zh-CN-YunjianNeural",
+    "ja": "ja-JP-KeitaNeural",
+    "es": "es-ES-AlvaroNeural",
+    "ko": "ko-KR-InJoonNeural",
+    "hi": HINDI_VOICE,
+}
+# Edge voices used for a language the user left on "auto".
+EDGE_DEFAULTS = {
+    "en": "en-US-AndrewNeural",
+    "zh": "zh-CN-XiaoxiaoNeural",
+    "ja": "ja-JP-NanamiNeural",
+    "es": "es-ES-ElviraNeural",
+    "ko": "ko-KR-SunHiNeural",
+    "hi": "hi-IN-SwaraNeural",
+}
+LANGS = tuple(EDGE_DEFAULTS)
+PROVIDERS = ("ultron", "edge", "custom", "elevenlabs")
+_ES_WORDS = set(
+    "el la los las que de y en un una es por para con no se lo como pero muy está "
+    "estoy hola gracias sí también ahora hoy tengo tienes puedo puedes".split()
+)
+
+
+def language(text: str) -> str:
+    """The language a sentence is spoken in: en, zh, ja, es, ko or hi.
+
+    By script (kana means Japanese even with kanji in it), then Spanish marks or words.
+    """
+    if re.search("[\u3040-\u30ff]", text):
+        return "ja"
+    if re.search("[\uac00-\ud7af]", text):
+        return "ko"
+    if re.search("[\u4e00-\u9fff]", text):
+        return "zh"
+    if is_hindi(text):
+        return "hi"
+    if re.search("[ñ¿¡]", text, re.I):
+        return "es"
+    words = re.findall(r"[a-záéíóúü]+", text.lower())
+    hits = sum(w in _ES_WORDS for w in words)
+    return "es" if hits >= 2 and hits >= 0.3 * len(words) else "en"
+
+
+# -- settings ---------------------------------------------------------------------------------
+
+
+def _file():
+    from ultron.core.paths import get_config_dir
+
+    return get_config_dir() / "voice.json"
+
+
+def _defaults() -> dict[str, Any]:
+    return {
+        "provider": "ultron",
+        "effect": None,  # None: the Ultron voice gets the effect, the others are clean
+        "edge": {lang: "" for lang in LANGS},  # "" = auto (EDGE_DEFAULTS)
+        "custom": {"url": "", "voice": "", "model": "", "api_key": ""},
+        "elevenlabs": {"voice_id": "", "model": "", "api_key": ""},
+    }
+
+
+def settings() -> dict[str, Any]:
+    """The saved voice settings, filled in with defaults (keys included: server side only)."""
+    out = _defaults()
+    try:
+        saved = json.loads(_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    if saved.get("provider") in PROVIDERS:
+        out["provider"] = saved["provider"]
+    eff = saved.get("effect")
+    if isinstance(eff, (int, float)) and not isinstance(eff, bool):
+        out["effect"] = max(0.0, min(2.0, float(eff)))
+    for group in ("edge", "custom", "elevenlabs"):
+        part = saved.get(group)
+        if isinstance(part, dict):
+            for k in out[group]:
+                if isinstance(part.get(k), str):
+                    out[group][k] = part[k].strip()[:500]
+    url = os.environ.get("ULTRON_TTS_URL", "").strip()
+    if url:  # set outside the app (e.g. Shengfang's installer): use that server
+        out["custom"]["url"] = url
+        if not saved.get("provider"):
+            out["provider"] = "custom"
+    return out
+
+
+def public_settings() -> dict[str, Any]:
+    """Settings for the HUD: API keys are never sent back, only whether one is saved."""
+    s = settings()
+    for group in ("custom", "elevenlabs"):
+        s[group]["has_key"] = bool(s[group].pop("api_key"))
+    s["has_env_key"] = {
+        "custom": bool(os.environ.get("ULTRON_TTS_KEY")),
+        "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY")),
+    }
+    s["url_from_env"] = bool(os.environ.get("ULTRON_TTS_URL", "").strip())
+    return s
+
+
+def save_settings(new: dict[str, Any]) -> dict[str, Any]:
+    """Save what the HUD sent. An empty api_key keeps the saved key; "-" deletes it."""
+    old = settings()
+    merged = {
+        "provider": new.get("provider", old["provider"]),
+        "effect": new.get("effect", old["effect"]),
+    }
+    if merged["provider"] not in PROVIDERS:
+        raise ValueError("unknown voice provider")
+    for group in ("edge", "custom", "elevenlabs"):
+        part = dict(old[group])
+        incoming = new.get(group) if isinstance(new.get(group), dict) else {}
+        for k in part:
+            v = incoming.get(k)
+            if not isinstance(v, str):
+                continue
+            if k == "api_key":
+                part[k] = "" if v.strip() == "-" else (v.strip() or part[k])
+            else:
+                part[k] = v.strip()[:500]
+        merged[group] = part
+    url = merged["custom"]["url"]
+    if url and not re.match(r"^https?://", url, re.I):
+        raise ValueError("the TTS server address must start with http:// or https://")
+    f = _file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
+    return public_settings()
+
+
+_EDGE_LIST: list[dict[str, str]] = []
+
+
+def edge_voices() -> list[dict[str, str]]:
+    """Edge's neural voices for the languages Ultron speaks (fetched once, online)."""
+    if not _EDGE_LIST:
+        import edge_tts
+
+        for v in asyncio.run(edge_tts.list_voices()):
+            lang = v.get("Locale", "")[:2].lower()
+            if lang in LANGS:
+                _EDGE_LIST.append(
+                    {
+                        "name": v["ShortName"],
+                        "lang": lang,
+                        "locale": v.get("Locale", ""),
+                        "gender": v.get("Gender", ""),
+                    }
+                )
+    return _EDGE_LIST
 
 
 def is_hindi(text: str) -> bool:
@@ -80,25 +248,79 @@ def warm() -> None:
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
-def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
+def _edge(text: str, voice: str, rate: str = "+0%", pitch: str = "+0Hz") -> bytes:
     import edge_tts
-    import soundfile as sf
 
     async def grab() -> bytes:
         buf = b""
         async for chunk in edge_tts.Communicate(
-            text,
-            HINDI_VOICE if is_hindi(text) else voice or VOICE,
-            rate=RATE,
-            pitch=PITCH,
+            text, voice, rate=rate, pitch=pitch
         ).stream():
             if chunk["type"] == "audio":
                 buf += chunk["data"]
         return buf
 
-    data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
-    return fx(data, sr), sr
+    return asyncio.run(grab())
+
+
+def _custom(text: str, c: dict[str, str], lang: str) -> bytes:
+    """An OpenAI-style /v1/audio/speech server: Shengfang, or any other."""
+    import httpx
+
+    if not c["url"]:
+        raise RuntimeError("no TTS server address set")
+    key = c["api_key"] or os.environ.get("ULTRON_TTS_KEY", "")
+    r = httpx.post(
+        c["url"],
+        json={
+            "model": c["model"] or "tts-1",
+            "input": text,
+            "voice": c["voice"] or "default",
+            "response_format": "wav",
+            "language": lang,
+        },
+        headers={"Authorization": f"Bearer {key}"} if key else {},
+        timeout=60,
+    )
+    r.raise_for_status()
+    return r.content
+
+
+def _elevenlabs(text: str, e: dict[str, str]) -> bytes:
+    from ultron.speech.elevenlabs_tts import ElevenLabsTTSBackend
+
+    tts = ElevenLabsTTSBackend(
+        api_key=e["api_key"], model=e["model"], voice_id=e["voice_id"]
+    )
+    return tts.synthesize(text, output_format="wav").audio
+
+
+def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
+    """Text -> (mono float32 audio, sample rate) in the chosen voice.
+
+    ``voice`` is the desktop app's own pick for the English Ultron voice.
+    Needs internet except with a local custom server.
+    """
+    import soundfile as sf
+
+    s = settings()
+    provider, lang = s["provider"], language(text)
+    if provider == "custom":
+        data = _custom(text, s["custom"], lang)
+    elif provider == "elevenlabs":
+        data = _elevenlabs(text, s["elevenlabs"])
+    elif provider == "edge":
+        data = _edge(text, s["edge"].get(lang) or EDGE_DEFAULTS[lang])
+    else:
+        name = ULTRON_VOICES.get(lang) or voice or VOICE
+        data = _edge(text, name, RATE, PITCH)
+    audio, sr = sf.read(io.BytesIO(data), dtype="float32")
+    effect = s["effect"]
+    if (
+        effect is None
+    ):  # the Ultron voice keeps its effect (ULTRON_FX), others are clean
+        effect = None if provider == "ultron" else 0.0
+    return fx(audio, sr, effect), sr
 
 
 def wav_bytes(

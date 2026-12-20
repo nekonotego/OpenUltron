@@ -1941,9 +1941,42 @@ class _SpeakRequest(BaseModel):
     text: str = Field(max_length=1500)
 
 
+@ultron_router.get("/v1/ultron/voice")
+def ultron_voice_get(request: Request) -> dict[str, Any]:
+    """The voice settings (Ultron, Edge, your own TTS server, ElevenLabs). No keys."""
+    _check(request)
+    from ultron import ultron_voice
+
+    return ultron_voice.public_settings()
+
+
+@ultron_router.post("/v1/ultron/voice")
+def ultron_voice_set(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    """Save the voice settings; the desktop app, HUD and Telegram all use them."""
+    _check(request, json_body=True)
+    from ultron import ultron_voice
+
+    try:
+        return ultron_voice.save_settings(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@ultron_router.get("/v1/ultron/voice/edge")
+def ultron_voice_edge(request: Request) -> dict[str, Any]:
+    """Edge neural voices for English, Chinese, Japanese, Spanish, Korean and Hindi."""
+    _check(request)
+    from ultron import ultron_voice
+
+    try:
+        return {"voices": ultron_voice.edge_voices()}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="voice list unavailable") from exc
+
+
 @ultron_router.post("/v1/ultron/speak")
 def ultron_speak(req: _SpeakRequest, request: Request) -> Response:
-    """Ultron's voice for the HUD: Edge neural voice + metallic effect, as WAV."""
+    """The chosen voice for the HUD (see ultron_voice.py), as WAV."""
     _check(request, json_body=True)
     from ultron import ultron_voice
 

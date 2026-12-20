@@ -360,7 +360,7 @@ class Mouth:
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
 
     def say(self, text: str) -> None:
-        if re.search(r"[a-z0-9]", text, re.I):
+        if re.search(r"[^\W_]", text):  # any letter or digit, Chinese and Japanese too
             self.q.put((self.gen, text))
 
     def stop(self) -> None:
@@ -493,7 +493,10 @@ class Brain:
                         break
                     full += delta
                     pending += delta
-                    while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
+                    # Chinese and Japanese put no space after 。！？
+                    while m := re.match(
+                        r"^([\s\S]*?(?:[.!?…।](?=\s)|[。！？]))\s*", pending
+                    ):
                         self.mouth.say(_persona(m.group(1)))
                         pending = pending[m.end() :]
         except Exception as exc:
