@@ -212,7 +212,7 @@ export function UltronVoiceSettings() {
               onChange={(e) => set({ sbv2: { ...v.sbv2, port: e.target.value } })} />
           </label>
           {langsField(v.sbv2.langs, (langs) => set({ sbv2: { ...v.sbv2, langs } }))}
-          <small>Starts hidden the first time it is needed (the first sentence can take a minute) and stops when Ultron quits.</small>
+          <small>Starts hidden the first time it is needed; while its model loads (about a minute), Ultron speaks with the Edge voice, then switches by itself. Stops when Ultron quits.</small>
         </>
       )}
 

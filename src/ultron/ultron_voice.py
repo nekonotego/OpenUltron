@@ -329,12 +329,24 @@ def synth(
         # this voice speaks only some languages (e.g. a Japanese-only character):
         # the rest use the Edge voice picked for that language
         data = _edge(text, s["edge"].get(lang) or EDGE_DEFAULTS[lang])
-    elif provider == "sbv2":
-        data = _sbv2(text, s["sbv2"], lang)
-    elif provider == "custom":
-        data = _custom(text, s["custom"], lang)
-    elif provider == "elevenlabs":
-        data = _elevenlabs(text, s["elevenlabs"])
+    elif provider in ("sbv2", "custom", "elevenlabs"):
+        try:
+            if provider == "sbv2":
+                data = _sbv2(text, s["sbv2"], lang)
+            elif provider == "custom":
+                data = _custom(text, s["custom"], lang)
+            else:
+                data = _elevenlabs(text, s["elevenlabs"])
+        except Exception:
+            # Review: a stopped server, a slow first start, a key that ran out or a
+            # sentence too long for the model must not silence Ultron: say it in the
+            # Edge voice for that language instead.
+            import logging
+
+            logging.getLogger("ultron.voice").warning(
+                "%s voice failed; using Edge for this sentence", provider, exc_info=True
+            )
+            data = _edge(text, s["edge"].get(lang) or EDGE_DEFAULTS[lang])
     elif provider == "edge":
         data = _edge(text, s["edge"].get(lang) or EDGE_DEFAULTS[lang])
     else:
@@ -406,20 +418,51 @@ def _sbv2_up(cfg: dict[str, str]) -> int:
                 stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            try:
+                _pid_file().write_text(str(_SBV2["proc"].pid), encoding="utf-8")
+            except OSError:
+                pass
         end = time.time() + 120
         while time.time() < end:
             if _port_open(port):
                 return port
-            if _SBV2["proc"].poll() is not None:
-                raise RuntimeError("Style-Bert-VITS2 stopped while starting")
+            # Ours may exit because the other Ultron process (desktop or server) won the
+            # port: keep waiting for the port rather than failing at once.
             time.sleep(0.5)
     raise TimeoutError("Style-Bert-VITS2 did not start within two minutes")
 
 
+def _pid_file() -> Path:
+    return _file().parent / "sbv2.pid"
+
+
 def _sbv2(text: str, cfg: dict[str, str], lang: str) -> bytes:
+    """Review: waiting up to two minutes for the model to load left Ultron silent.
+    Started on demand, it loads in the background; until it's ready, synth() says the
+    sentence in the Edge voice (the fallback below), then switches over by itself."""
     import httpx
 
-    port = _sbv2_up(cfg)
+    port = int(cfg.get("port") or 5000)
+    if not _port_open(port):
+        if not _SBV2.get("starting"):
+            _SBV2["starting"] = True
+
+            def start() -> None:
+                try:
+                    _sbv2_up(cfg)
+                except Exception as exc:
+                    import logging
+
+                    logging.getLogger("ultron.voice").warning(
+                        "Voice server not started: %s", exc
+                    )
+                finally:
+                    _SBV2["starting"] = False
+
+            threading.Thread(
+                target=start, daemon=True, name="ultron-sbv2-start"
+            ).start()
+        raise RuntimeError("Style-Bert-VITS2 is still starting")
     params = {
         "text": text,
         "model_name": cfg.get("model", ""),
@@ -433,7 +476,11 @@ def _sbv2(text: str, cfg: dict[str, str], lang: str) -> bytes:
 
 
 def stop_servers() -> None:
-    """Stop a voice server Ultron started (call on quit). One we found running stays."""
+    """Stop the voice server Ultron started (call on quit). One the user started stays.
+
+    Review: the desktop app and the server are separate processes, and either may have
+    started it, so the pid is kept in sbv2.pid. Style-Bert-VITS2 also starts a helper
+    (pyopenjtalk_worker) in its own process group that outlives it; both go."""
     proc = _SBV2.get("proc")
     if proc is not None and proc.poll() is None:
         proc.terminate()
@@ -442,6 +489,27 @@ def stop_servers() -> None:
         except Exception:
             proc.kill()
     _SBV2["proc"] = None
+    try:
+        pid = int(_pid_file().read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return
+    try:
+        import psutil
+
+        root = psutil.Process(pid)
+        if "server_fastapi.py" in " ".join(root.cmdline()):
+            cwd = root.cwd()
+            root.terminate()
+            for p in psutil.process_iter(["cmdline", "cwd"]):
+                line = " ".join(p.info.get("cmdline") or [])
+                if "pyopenjtalk_worker" in line and p.info.get("cwd") == cwd:
+                    p.terminate()
+    except Exception:
+        pass  # already gone, or not ours any more (pid reused): leave it
+    try:
+        _pid_file().unlink()
+    except OSError:
+        pass
 
 
 atexit.register(stop_servers)

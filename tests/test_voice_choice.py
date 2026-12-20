@@ -201,8 +201,13 @@ def test_voice_for_some_languages_only_rest_edge(home, monkeypatch):
     assert uv.settings()["custom"]["langs"] == "ja"
 
 
-def test_sbv2_starts_hidden_once_and_stops_on_quit(home, monkeypatch, tmp_path):
+def test_sbv2_starts_hidden_once_edge_until_ready_then_stops(
+    home, monkeypatch, tmp_path
+):
     import subprocess
+    import time as _t
+
+    import httpx
 
     root = tmp_path / "sbv2"
     exe = (
@@ -222,10 +227,11 @@ def test_sbv2_starts_hidden_once_and_stops_on_quit(home, monkeypatch, tmp_path):
             },
         }
     )
-
     started = []
 
     class Proc:
+        pid = 4321
+
         def __init__(self, args, **kw):
             started.append((args, kw))
             self.alive = True
@@ -240,39 +246,81 @@ def test_sbv2_starts_hidden_once_and_stops_on_quit(home, monkeypatch, tmp_path):
             return 0
 
     up = {"v": False}
-    monkeypatch.setattr(
-        subprocess, "Popen", lambda args, **kw: (up.update(v=True), Proc(args, **kw))[1]
-    )
+
+    def popen(args, **kw):
+        up["v"] = True
+        return Proc(args, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(uv, "_port_open", lambda port: up["v"])
-    got = {}
+    got, edge = {}, []
 
     def get(url, params, timeout):
         got.update(url=url, params=params)
-        import httpx
-
         return httpx.Response(200, content=_wav(), request=httpx.Request("GET", url))
 
+    monkeypatch.setattr(httpx, "get", get)
     monkeypatch.setattr(
-        uv.httpx if hasattr(uv, "httpx") else __import__("httpx"), "get", get
+        uv, "_edge", lambda text, voice, *a: edge.append(voice) or _wav()
     )
-    monkeypatch.setattr(uv, "_edge", lambda *a, **k: _wav())
-    uv.synth("こんにちは。")
+    uv.synth(
+        "こんにちは。"
+    )  # not running yet: Edge now, server starts in the background
+    assert edge == [uv.EDGE_DEFAULTS["ja"]] and not got
+    end = _t.time() + 5
+    while uv._SBV2.get("starting") and _t.time() < end:
+        _t.sleep(0.05)
     uv.synth("お元気ですか。")
-    uv.synth("Hello.")  # not Japanese: Edge, no server needed
-    assert len(started) == 1  # started once
+    uv.synth("Hello.")  # not Japanese: Edge, no server
+    assert len(started) == 1
     args, kw = started[0]
     assert args[1:] == ["server_fastapi.py", "--cpu"] and kw["cwd"] == str(root)
     assert kw["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    assert got["url"] == "http://127.0.0.1:5000/voice"
     assert got["params"] == {
         "text": "お元気ですか。",
         "model_name": "mymodel",
         "language": "JP",
         "style": "Happy",
     }
+    assert uv._pid_file().read_text() == "4321"
     proc = uv._SBV2["proc"]
     uv.stop_servers()
-    assert proc.alive is False and uv._SBV2["proc"] is None
+    assert proc.alive is False and not uv._pid_file().exists()
+
+
+def test_failing_voice_falls_back_to_edge(home, monkeypatch):
+    uv.save_settings(
+        {"provider": "custom", "custom": {"url": "http://127.0.0.1:9/v1/audio/speech"}}
+    )
+
+    def down(*a):
+        raise ConnectionError("server stopped")
+
+    used = []
+    monkeypatch.setattr(uv, "_custom", down)
+    monkeypatch.setattr(
+        uv, "_edge", lambda text, voice, *a: used.append(voice) or _wav()
+    )
+    audio, sr = uv.synth("你好。")
+    assert used == [uv.EDGE_DEFAULTS["zh"]] and sr == 24000
+
+
+def test_phone_cannot_point_ultron_at_a_program(monkeypatch, home):
+    import types
+
+    from fastapi import HTTPException
+
+    from ultron import phone_link
+    from ultron.server import ultron_brain as b
+
+    monkeypatch.setattr(b, "_check", lambda *a, **k: None)
+    monkeypatch.setattr(phone_link, "is_local", lambda headers: False)
+    req = types.SimpleNamespace(headers={})
+    with pytest.raises(HTTPException):
+        b.ultron_voice_set(req, {"sbv2": {"dir": "D:/evil"}})
+    assert (
+        b.ultron_voice_set(req, {"provider": "edge"})["provider"] == "edge"
+    )  # voices: fine
 
 
 def test_sbv2_missing_folder_is_a_clear_error(home, tmp_path):

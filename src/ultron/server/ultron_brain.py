@@ -2096,8 +2096,23 @@ def ultron_voice_get(request: Request) -> dict[str, Any]:
 def ultron_voice_set(request: Request, body: dict[str, Any]) -> dict[str, Any]:
     """Save the voice settings; the desktop app, HUD and Telegram all use them."""
     _check(request, json_body=True)
-    from ultron import ultron_voice
+    from ultron import phone_link, ultron_voice
 
+    # Review: the Style-Bert-VITS2 folder is a program Ultron will run. The paired
+    # phone may change voices, but only this PC may point it at a folder to run.
+    new_dir = (
+        (body.get("sbv2") or {}).get("dir")
+        if isinstance(body.get("sbv2"), dict)
+        else None
+    )
+    if (
+        isinstance(new_dir, str)
+        and new_dir.strip() != ultron_voice.settings()["sbv2"]["dir"]
+        and not phone_link.is_local(request.headers)
+    ):
+        raise HTTPException(
+            status_code=403, detail="Set the voice server folder on the PC itself"
+        )
     try:
         return ultron_voice.save_settings(body)
     except ValueError as exc:
