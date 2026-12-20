@@ -23,6 +23,8 @@ from typing import Any, NamedTuple
 
 import psutil
 
+from ultron import lang
+
 TOOLS = [
     {
         "type": "function",
@@ -142,6 +144,9 @@ _OUTBOUND = re.compile(
     re.I,
 )
 _SEARCH_BOX = re.compile(r"search|address|find|filter|url|go to", re.I)
+# The same checks for apps and pages in Chinese, Japanese or Spanish (ultron.lang).
+_RISKY = re.compile(_RISKY.pattern + "|" + lang.RISKY_INTL, re.I)
+_OUTBOUND = re.compile(_OUTBOUND.pattern + "|" + lang.OUTBOUND_INTL, re.I)
 
 
 # Spellings press() treats as the same key, so the approval check sees them too.
@@ -953,7 +958,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 str(args.get("text", ""))[:2000],
                 str(args.get("field", "") or "").strip(),
             )
-            if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
+            if re.search(lang.SECRET_FIELD, field, re.I):
                 return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
             if args.get("id") is not None:
                 ctrl, why = _numbered(win, args["id"])

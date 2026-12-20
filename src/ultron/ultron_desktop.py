@@ -841,7 +841,11 @@ def list_mics() -> list[str]:
 
 # "Learn my voice" opens the voice setup in the window (recording there, never by ear:
 # by ear it learned Ultron's own prompts). The server answers it and "forget my voice".
-_LEARN = re.compile(r"\b(learn|train on|record|set up|remember) my voice\b", re.I)
+_LEARN = re.compile(
+    r"\b(learn|train on|record|set up|remember) my voice\b|"
+    + dict(lang.INSTANT_INTL)["voice_learn"],
+    re.I,
+)
 
 
 class BufferedMic:

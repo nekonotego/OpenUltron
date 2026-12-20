@@ -23,6 +23,7 @@ from urllib.parse import quote_plus, urlparse
 
 import psutil
 
+from ultron import lang
 from ultron.core.utils import open_path
 
 _MAC = sys.platform == "darwin"
@@ -318,9 +319,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             r"^(the|my)\s+|\s+(browser|app|application|program)$", "", target.lower()
         ).strip()
         # Already open? Bring it forward rather than start one more copy each time.
-        if not re.search(r"\bnew\b|\banother\b", said, re.I) and (
-            hwnd := _running(key)
-        ):
+        another = re.search(r"\bnew\b|\banother\b", said, re.I) or re.search(
+            lang.NEW_INTL, said, re.I
+        )
+        if not another and (hwnd := _running(key)):
             from ultron.server.desktop_control import focus
 
             focus(hwnd)
@@ -369,7 +371,11 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 f"{host} is already open in the user's browser. Use desktop_elements and "
                 "desktop_click with app 'Edge' to read or click on it."
             )
-        if base.split(".")[0] in said.lower() or base in said.lower():
+        if (
+            base.split(".")[0] in said.lower()
+            or base in said.lower()
+            or lang.site_named(base, said)
+        ):
             webbrowser.open(url)
             _OPENED[base] = time.monotonic()
             return f"Opened {host}."

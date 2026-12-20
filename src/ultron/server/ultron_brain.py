@@ -1379,7 +1379,30 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
 ]
 
 
+_INSTANT_ACTS = {
+    "pilot_off": lambda: _pilot(False),
+    "pilot_on": lambda: _pilot(True),
+    "vision_off": lambda: _vision(False),
+    "vision_on": lambda: _vision(True),
+    "voice_forget": _forget_voice,
+    "voice_learn": _voice_setup,
+    "restart": lambda: _restart(),
+}
+
+
+def _instant_intl(said: str) -> str | None:
+    """The same spoken commands in Chinese, Japanese and Spanish (ultron.lang)."""
+    text = lang.INSTANT_TRIM.sub("", said.strip())
+    for key, pat in lang.INSTANT_INTL:
+        if re.fullmatch(pat, text, re.I):
+            return _INSTANT_ACTS[key]()
+    return None
+
+
 def _instant(conv: str, said: str) -> str | None:
+    out = _instant_intl(said)
+    if out is not None:
+        return out
     text = _FILLER.sub("", said.strip())
     for pat, act in _INSTANT:
         m = pat.fullmatch(text)

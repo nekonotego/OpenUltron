@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (word tables in four languages: long lines read better whole)
 """Ultron's languages: Chinese, Japanese and Spanish next to English.
 
 Two switches (read on every call: the desktop app loads cloud-keys.env after import):
@@ -317,3 +318,105 @@ INTENT_EXTRA = {
     ),
     "clipboard": r"剪贴板|剪貼簿|复制|複製|粘贴|貼上|クリップボード|コピー|貼り付け|portapapeles|(?<![a-z])copia(?![a-z])|(?<![a-z])pega(?![a-z])",  # noqa: E501
 }
+
+
+# Spoken commands that upstream only knows in English (ultron_brain._INSTANT) and that
+# have no tool the model could call instead: without these, "打开驾驶模式" or
+# "忘掉我的声音" could never work. Matched against the whole sentence, after
+# INSTANT_TRIM has taken off the wake word, polite words and end punctuation.
+_ON = r"(打开|开启|开|进入|启动|切换到|切到)(一下)?"
+_OFF = r"(关闭|关掉|关|退出|停止|结束|离开)(一下)?"
+_PILOT = r"(pilot|パイロット|驾驶|駕駛|领航|領航)\s*(模式|mode|モード)"
+_VISION = (
+    r"(vision|视觉|視覺|摄像头|攝像頭|相机|相機|ビジョン|カメラ)\s*(模式|mode|モード)"
+)
+INSTANT_INTL: list[tuple[str, str]] = [
+    (
+        "pilot_off",
+        rf"{_OFF}{_PILOT}|{_PILOT}(关闭|关掉|退出|off)|{_PILOT}を?(終了|止めて|やめて|オフ)(にして)?(して)?|(salir del|desactiva|apaga|cierra|termina) (el )?modo piloto",
+    ),
+    (
+        "pilot_on",
+        rf"{_ON}?{_PILOT}(打开|开启|on)?|{_PILOT}(を|に)?(オン|開始|起動|して|にして|入って)*|(activa|abre|entra en|inicia|enciende|pon) (el )?modo piloto|modo piloto",
+    ),
+    (
+        "vision_off",
+        rf"{_OFF}{_VISION}|{_VISION}(关闭|关掉|退出|off)|{_VISION}を?(終了|止めて|やめて|オフ)(にして)?(して)?|(salir del|desactiva|apaga|cierra|termina) (el )?modo (visi[oó]n|c[aá]mara)",
+    ),
+    (
+        "vision_on",
+        rf"{_ON}?{_VISION}(打开|开启|on)?|{_VISION}(を|に)?(オン|開始|起動|して|にして|入って)*|(activa|abre|entra en|inicia|enciende|pon) (el )?modo (visi[oó]n|c[aá]mara)|modo (visi[oó]n|c[aá]mara)",
+    ),
+    (
+        "voice_forget",
+        r"(忘掉|忘记|忘記|删除|刪除|删掉|重置|清除)(一下)?我的(声音|聲音|声纹|聲紋)|(私の)?(声|声紋)を(忘れて|削除して?|リセットして?|消して)|(olvida|borra|reinicia|elimina) mi voz",
+    ),
+    (
+        "voice_learn",
+        r"(学习|學習|记住|記住|录入|錄入|录制|錄製|设置|設置|学一下|认识)(一下)?我的(声音|聲音|声纹|聲紋)|(私の)?(声|声紋)を(覚えて|登録して?|学習して?|記録して?)|(aprende|graba|configura|recuerda|registra) mi voz",
+    ),
+    (
+        "restart",
+        r"(重启|重啟|重新启动|重新啟動)(一下)?(你自己|自己|ultron|奥创|奧創)?|(自分を)?再起動(して)?|re(inicia|arranca)(te)?( ultron)?",
+    ),
+]
+INSTANT_TRIM = re.compile(
+    r"^\W*((嘿|喂|你好|hey|oye|hola|ねえ)\W*)?(ultron|奥创|奧創|ウルトロン)?\W*"
+    r"(请|請|帮我|幫我|给我|給我|麻烦|麻煩|por favor,?\s*)?"
+    r"|\W*(吧|一下|好吗|好嗎|ください|お願い(します)?|por favor)?\W*$",
+    re.I,
+)
+
+# Approvals for Ultron's own code changes (self_dev), in every language.
+GO_INTL = r"开始|開始|可以|批准|同意|继续|繼續|做吧|动手|動手|去做|好的|是的|进行|進行|はい|お願い|進めて|始めて|やって|(?<![a-z])s[ií](?![a-z])|adelante|hazlo|aprueba|contin[uú]a|empieza"
+APPLY_INTL = r"应用|應用|合并|合併|安装|安裝|装上|裝上|適用|マージ|インストール|反映|(?<![a-z])aplica|fusiona|instala"
+NEW_INTL = r"新的|再开|再開|另一个|另一個|多开|もう一つ|新しい|別の|(?<![a-z])otr[oa](?![a-z])|nuev[oa]"
+# Sites people name in their own language, for "did the user name this site?"
+SITE_NAMES = {
+    "youtube": r"油管|优兔|優兔|ユーチューブ|ようつべ",
+    "google": r"谷歌|グーグル",
+    "bilibili": r"哔哩哔哩|嗶哩嗶哩|b站|ビリビリ",
+    "baidu": r"百度",
+    "zhihu": r"知乎",
+    "taobao": r"淘宝|淘寶",
+    "weibo": r"微博",
+    "twitter": r"推特|ツイッター",
+    "x": r"推特|ツイッター",
+    "amazon": r"亚马逊|亞馬遜|アマゾン",
+    "github": r"ギットハブ",
+    "wikipedia": r"维基|維基|ウィキペディア|ウィキ",
+    "netflix": r"网飞|網飛|ネットフリックス",
+    "spotify": r"スポティファイ",
+    "gmail": r"谷歌邮箱|Gメール",
+}
+
+
+def site_named(base: str, said: str) -> bool:
+    """The user named this site in Chinese, Japanese or Spanish words."""
+    name = base.lower().removeprefix("www.").split(".")[0]
+    pat = SITE_NAMES.get(name)
+    return bool(pat and re.search(pat, said or "", re.I))
+
+
+# Safety words for buttons and fields in apps and pages shown in Chinese, Japanese or
+# Spanish. Upstream checks only English names, so on a Japanese Windows a "送信" or
+# "削除" button would be clicked without asking you first.
+RISKY_INTL = (
+    r"删除|刪除|移除|格式化|卸载|卸載|安装|安裝|发送|發送|发布|發佈|发表|發表|提交|购买|購買|支付|付款|下单|下單|"
+    r"转账|轉賬|轉帳|清空回收站|重置|注销|註銷|登出|退出登录|退出登錄|关机|關機|重启|重啟|允许|允許|授权|授權|接受|同意|"
+    r"削除|消去|フォーマット|アンインストール|インストール|送信|投稿|公開|購入|支払|注文|送金|振込|ゴミ箱を空|"
+    r"リセット|サインアウト|ログアウト|シャットダウン|再起動|許可|承認|同意|"
+    r"(?<![a-z])(eliminar|borrar|formatear|desinstalar|instalar|enviar|publicar|comprar|pagar|transferir|"
+    r"vaciar papelera|restablecer|cerrar sesi[oó]n|apagar|reiniciar|permitir|aceptar|conceder)(?![a-z])"
+)
+OUTBOUND_INTL = (
+    r"发送|發送|发布|發佈|发表|發表|提交|回复|回覆|评论|評論|分享|购买|購買|支付|付款|下单|下單|结账|結賬|结算|結算|转账|轉賬|"
+    r"送信|投稿|返信|コメント|共有|シェア|購入|支払|注文|レジに進む|送金|"
+    r"(?<![a-z])(enviar|publicar|responder|comentar|compartir|comprar|pagar|realizar pedido|transferir)(?![a-z])"
+)
+SECRET_FIELD = (
+    r"pass(word|code)|\bpin\b|otp|cvv|card number|"
+    r"密码|密碼|口令|验证码|驗證碼|卡号|卡號|安全码|安全碼|"
+    r"パスワード|暗証番号|認証コード|確認コード|カード番号|セキュリティコード|"
+    r"contrase[nñ]a|c[oó]digo|n[uú]mero de tarjeta"
+)

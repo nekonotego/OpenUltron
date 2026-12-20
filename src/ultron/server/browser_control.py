@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from ultron import lang
 from ultron.core.paths import get_config_dir
 
 PROFILE_DIR = get_config_dir() / "ultron-edge-profile"
@@ -123,6 +124,10 @@ _RISKY_CLICK = re.compile(
     r"\b(buy|pay|purchase|order|checkout|place order|book|donate|subscribe|send|post|publish|submit|"
     r"delete|remove|transfer|confirm|accept|agree|sign out|log ?out|unsubscribe|withdraw|deposit)\b",
     re.I,
+)
+# The same check for pages in Chinese, Japanese or Spanish (ultron.lang).
+_RISKY_CLICK = re.compile(
+    _RISKY_CLICK.pattern + "|" + lang.RISKY_INTL + "|" + lang.OUTBOUND_INTL, re.I
 )
 _KEYS = {
     "enter",
@@ -305,8 +310,14 @@ def _confirm_f12_prompt() -> None:
 
 
 def _named_by_user(host: str, said: str) -> bool:
+    from ultron import lang
+
     base = host.lower().removeprefix("www.")
-    return bool(base) and (base in said.lower() or base.split(".")[0] in said.lower())
+    return bool(base) and (
+        base in said.lower()
+        or base.split(".")[0] in said.lower()
+        or lang.site_named(base, said)
+    )
 
 
 def _locate(page: Any, text: str) -> Any:
@@ -383,7 +394,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             str(args.get("field", "")).strip()[:100],
             str(args.get("text", ""))[:2000],
         )
-        if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
+        if re.search(lang.SECRET_FIELD, field, re.I):
             return "I don't type passwords, PINs, codes or card numbers. Please type that yourself in the Ultron browser."
 
         def type_(w: _Worker) -> str:
@@ -403,7 +414,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             if loc is None:
                 return f"I couldn't find a field called {field} on this page."
             if (loc.get_attribute("type") or "").lower() == "password" or re.search(
-                r"pass(word|code)|\bpin\b|otp|cvv", field, re.I
+                lang.SECRET_FIELD, field, re.I
             ):
                 return "I don't type passwords, PINs or codes. Please type that one yourself in the Ultron browser."
             loc.fill(text)

@@ -361,7 +361,9 @@ def start(request: str) -> str:
 def go(said: str) -> str:
     if _job.get("state") != "awaiting_go":
         return "There's no plan waiting for approval."
-    if not _GO.search(said or ""):
+    from ultron import lang
+
+    if not (_GO.search(said or "") or re.search(lang.GO_INTL, said or "", re.I)):
         return "I need you to say go yourself before I change my code."
     _job["state"] = "coding"
     _save()
@@ -381,7 +383,12 @@ def apply(said: str) -> str:
     """Merge a finished, checked job into the running code: only on the user's word."""
     if _job.get("state") != "done":
         return "There's no finished change to apply."
-    if not re.search(r"\b(apply|merge|install|yes)\b", said or "", re.I):
+    from ultron import lang
+
+    if not (
+        re.search(r"\b(apply|merge|install|yes)\b", said or "", re.I)
+        or re.search(lang.APPLY_INTL, said or "", re.I)
+    ):
         return "I need you to say apply it yourself before I change my running code."
     if _git("status", "--porcelain", "--untracked-files=no").strip():
         return "My running code has uncommitted changes, so I won't merge over them."
