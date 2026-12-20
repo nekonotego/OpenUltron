@@ -13,6 +13,7 @@ export function uiLang(lang: string): UiLang {
 type Dict = Record<string, string>;
 
 const ZH: Dict = {
+  'PC voice (Ultron, Edge, your own TTS, ElevenLabs)': '电脑语音（Ultron、Edge、自己的 TTS、ElevenLabs）',
   'API today': '今日 API',
   'Listening · just talk': '聆听中 · 直接说话',
   'PC app (GPU, all your languages, voice lock; recommended)': '电脑程序（GPU、你说的所有语言、声纹锁；推荐）',
@@ -95,6 +96,7 @@ const ZH: Dict = {
 };
 
 const JA: Dict = {
+  'PC voice (Ultron, Edge, your own TTS, ElevenLabs)': 'PC の声（Ultron・Edge・自分の TTS・ElevenLabs）',
   'API today': '今日の API',
   'Listening · just talk': '聞いています · そのまま話して',
   'PC app (GPU, all your languages, voice lock; recommended)': 'PC アプリ（GPU・話す言語すべて・声紋ロック；おすすめ）',
@@ -161,6 +163,7 @@ const JA: Dict = {
 };
 
 const ES: Dict = {
+  'PC voice (Ultron, Edge, your own TTS, ElevenLabs)': 'Voz del PC (Ultron, Edge, tu propio TTS, ElevenLabs)',
   'API today': 'API hoy',
   'Listening · just talk': 'Escuchando · habla sin más',
   'PC app (GPU, all your languages, voice lock; recommended)': 'App del PC (GPU, todos tus idiomas, bloqueo por voz; recomendado)',

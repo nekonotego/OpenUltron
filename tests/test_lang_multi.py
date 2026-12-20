@@ -211,34 +211,6 @@ def test_mouth_speaks_sentences_without_latin_letters():
     assert not has_words("……") and not has_words("。")
 
 
-def test_voice_falls_through_to_the_next_source(monkeypatch):
-    import numpy as np
-
-    from ultron import ultron_voice as v
-
-    def down(text, code):
-        raise ConnectionError("voice server not running")
-
-    monkeypatch.setattr(v, "_local_tts", down)
-    monkeypatch.setattr(v, "_elevenlabs", lambda text, code: None)  # not configured
-    seen = {}
-
-    def edge(text, voice):
-        seen["voice"] = voice
-        return np.zeros(10, np.float32), 24000
-
-    monkeypatch.setattr(v, "_edge_synth", edge)
-    v.synth("Listo, señor. Abrí el navegador.")
-    assert seen["voice"] == v.ES_VOICE
-    monkeypatch.setattr(
-        v, "_local_tts", lambda text, code: (np.ones(2400, np.float32) * 0.1, 24000)
-    )
-    audio, sr = v.synth("好的先生。")
-    assert (
-        sr == 24000 and len(audio) == 2400
-    )  # the local voice won, with the Ultron effect
-
-
 def test_echo_cancelling_removes_ultrons_voice_and_keeps_yours():
     import numpy as np
     import pytest
@@ -360,29 +332,6 @@ def test_ultron_saying_its_name_does_not_wake_itself():
 
 def test_daijoubu_is_not_a_yes():
     assert not _YES.match("大丈夫") and not _YES.match("大丈夫です")
-
-
-def test_elevenlabs_v2_gets_no_language_code(monkeypatch):
-    import httpx
-
-    from ultron import ultron_voice as v
-
-    sent = {}
-
-    def post(url, **kw):
-        sent.update(kw["json"])
-        return httpx.Response(
-            200, content=b"\x00\x00" * 10, request=httpx.Request("POST", url)
-        )
-
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
-    monkeypatch.setenv("ELEVENLABS_VOICE", "voice")
-    monkeypatch.setattr(httpx, "post", post)
-    v._elevenlabs("你好", "zh")
-    assert "language_code" not in sent
-    monkeypatch.setenv("ELEVENLABS_MODEL", "eleven_flash_v2_5")
-    v._elevenlabs("你好", "zh")
-    assert sent["language_code"] == "zh"
 
 
 def test_model_archive_must_match_its_checksum(monkeypatch, tmp_path):
@@ -521,3 +470,50 @@ def test_cuda_dlls_from_the_gpu_extra_are_found(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", "/usr/bin")
     found = _add_cuda_dlls()
     assert len(found) == 2 and os.environ["PATH"].startswith(found[0])
+
+
+def test_short_latin_reply_follows_your_language(monkeypatch, tmp_path):
+    """Merged voice settings: "OK." in a Spanish conversation is read in Spanish."""
+    import io
+
+    import numpy as np
+    import soundfile as sf
+
+    from ultron import ultron_voice as v
+
+    monkeypatch.setattr(v, "_file", lambda: tmp_path / "voice.json")
+    used = []
+    buf = io.BytesIO()
+    sf.write(buf, np.zeros(240, np.float32), 24000, format="WAV")
+
+    def edge(text, voice, rate="+0%", pitch="+0Hz"):
+        used.append(voice)
+        return buf.getvalue()
+
+    monkeypatch.setattr(v, "_edge", edge)
+    v.synth("OK.", hint="es")
+    v.synth("OK.", hint=None)
+    v.synth("好的，先生。")
+    assert used[0] == v.ULTRON_VOICES["es"] and used[1] != used[0]
+    assert used[2] == v.ULTRON_VOICES["zh"]
+
+
+def test_broken_effect_still_speaks(monkeypatch, tmp_path):
+    import io
+
+    import numpy as np
+    import soundfile as sf
+
+    from ultron import ultron_voice as v
+
+    monkeypatch.setattr(v, "_file", lambda: tmp_path / "voice.json")
+    buf = io.BytesIO()
+    sf.write(buf, np.ones(240, np.float32) * 0.1, 24000, format="WAV")
+    monkeypatch.setattr(v, "_edge", lambda *a, **k: buf.getvalue())
+
+    def boom(*a, **k):
+        raise ImportError("scipy half imported")
+
+    monkeypatch.setattr(v, "fx", boom)
+    audio, sr = v.synth("Hello there.")
+    assert sr == 24000 and len(audio) == 240

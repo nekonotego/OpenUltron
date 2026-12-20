@@ -1,25 +1,28 @@
-"""Ultron's voice: a deep neural voice plus a metallic, layered effect.
+"""Ultron's voice, used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
 
-Used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
-Where the voice comes from, first that works (each per language: zh, ja, es, en):
-1. ULTRON_TTS_URL: your own local voice server (e.g. 声坊), POST {"text","lang","voice"}
-   -> audio file (wav/flac/ogg). ULTRON_TTS_VOICE_<LANG> picks the voice per language.
-2. ElevenLabs: ELEVENLABS_API_KEY + ELEVENLABS_VOICE (one multilingual voice keeps the
-   same Ultron in every language) or ELEVENLABS_VOICE_<LANG>.
-3. Edge neural voices (online; an unofficial read-aloud endpoint: fine for yourself,
-   ULTRON_EDGE=0 to never use it).
-4. The desktop app's offline Windows voice (SAPI) when all of these fail.
+Which voice speaks is set in ~/.openjarvis/voice.json (the HUD's voice settings write it):
+
+* ``ultron``     - the default: a deep Edge neural voice plus a metallic, layered effect,
+                   with a matching male voice for Chinese, Japanese, Spanish, Korean and Hindi;
+* ``edge``       - any Microsoft Edge neural voice (free, online), one per language;
+* ``custom``     - your own TTS server (Shengfang or any other) with an OpenAI-style
+                   ``/v1/audio/speech`` endpoint; ULTRON_TTS_URL overrides its address;
+* ``elevenlabs`` - an ElevenLabs voice (needs an API key).
+
+The metallic effect can be put on any of them ("effect": 0 = clean, 1 = Ultron, 2 = heavy).
 ponytail: plain numpy/scipy filters (comb + doubling + ring mod), no DSP library.
-Tune with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX (0 = clean, 1 = default, 2 = heavy).
+Tune the Ultron voice with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX.
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import re
 import threading
+from typing import Any
 
 import numpy as np
 
@@ -28,11 +31,6 @@ PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
 RATE = os.environ.get("ULTRON_RATE", "-6%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
 HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", "hi-IN-MadhurNeural")
-# Chinese / Japanese read by an English voice come out as noise: they get their own voice.
-# Yunjian is the deepest Mandarin male voice, so the Ultron effect still fits it.
-ZH_VOICE = os.environ.get("ULTRON_ZH_VOICE", "zh-CN-YunjianNeural")
-JA_VOICE = os.environ.get("ULTRON_JA_VOICE", "ja-JP-KeitaNeural")
-ES_VOICE = os.environ.get("ULTRON_ES_VOICE", "es-ES-AlvaroNeural")
 # Hindi in Latin letters ("haan sir, koi aur baat") too: the model often writes it that
 # way, and the Hindi voice reads it far better (Whisper check: 0.97 vs 0.78 match).
 # ponytail: a word list, not a language model; grow it from what Ultron actually says.
@@ -44,6 +42,163 @@ _HINGLISH = set(
 )
 
 
+# Ultron's own voice in other languages: deep male neural voices, same effect on top.
+ULTRON_VOICES = {
+    "zh": "zh-CN-YunjianNeural",
+    "ja": "ja-JP-KeitaNeural",
+    "es": "es-ES-AlvaroNeural",
+    "ko": "ko-KR-InJoonNeural",
+    "hi": HINDI_VOICE,
+}
+# Edge voices used for a language the user left on "auto".
+EDGE_DEFAULTS = {
+    "en": "en-US-AndrewNeural",
+    "zh": "zh-CN-XiaoxiaoNeural",
+    "ja": "ja-JP-NanamiNeural",
+    "es": "es-ES-ElviraNeural",
+    "ko": "ko-KR-SunHiNeural",
+    "hi": "hi-IN-SwaraNeural",
+}
+LANGS = tuple(EDGE_DEFAULTS)
+PROVIDERS = ("ultron", "edge", "custom", "elevenlabs")
+_ES_WORDS = set(
+    "el la los las que de y en un una es por para con no se lo como pero muy está "
+    "estoy hola gracias sí también ahora hoy tengo tienes puedo puedes".split()
+)
+
+
+def language(text: str) -> str:
+    """The language a sentence is spoken in: en, zh, ja, es, ko or hi.
+
+    By script (kana means Japanese even with kanji in it), then Spanish marks or words.
+    """
+    if re.search("[\u3040-\u30ff]", text):
+        return "ja"
+    if re.search("[\uac00-\ud7af]", text):
+        return "ko"
+    if re.search("[\u4e00-\u9fff]", text):
+        return "zh"
+    if is_hindi(text):
+        return "hi"
+    if re.search("[ñ¿¡]", text, re.I):
+        return "es"
+    words = re.findall(r"[a-záéíóúü]+", text.lower())
+    hits = sum(w in _ES_WORDS for w in words)
+    return "es" if hits >= 2 and hits >= 0.3 * len(words) else "en"
+
+
+# -- settings ---------------------------------------------------------------------------------
+
+
+def _file():
+    from ultron.core.paths import get_config_dir
+
+    return get_config_dir() / "voice.json"
+
+
+def _defaults() -> dict[str, Any]:
+    return {
+        "provider": "ultron",
+        "effect": None,  # None: the Ultron voice gets the effect, the others are clean
+        "edge": {lang: "" for lang in LANGS},  # "" = auto (EDGE_DEFAULTS)
+        "custom": {"url": "", "voice": "", "model": "", "api_key": ""},
+        "elevenlabs": {"voice_id": "", "model": "", "api_key": ""},
+    }
+
+
+def settings() -> dict[str, Any]:
+    """The saved voice settings, filled in with defaults (keys included: server side only)."""
+    out = _defaults()
+    try:
+        saved = json.loads(_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    if saved.get("provider") in PROVIDERS:
+        out["provider"] = saved["provider"]
+    eff = saved.get("effect")
+    if isinstance(eff, (int, float)) and not isinstance(eff, bool):
+        out["effect"] = max(0.0, min(2.0, float(eff)))
+    for group in ("edge", "custom", "elevenlabs"):
+        part = saved.get(group)
+        if isinstance(part, dict):
+            for k in out[group]:
+                if isinstance(part.get(k), str):
+                    out[group][k] = part[k].strip()[:500]
+    url = os.environ.get("ULTRON_TTS_URL", "").strip()
+    if url:  # set outside the app (e.g. Shengfang's installer): use that server
+        out["custom"]["url"] = url
+        if not saved.get("provider"):
+            out["provider"] = "custom"
+    return out
+
+
+def public_settings() -> dict[str, Any]:
+    """Settings for the HUD: API keys are never sent back, only whether one is saved."""
+    s = settings()
+    for group in ("custom", "elevenlabs"):
+        s[group]["has_key"] = bool(s[group].pop("api_key"))
+    s["has_env_key"] = {
+        "custom": bool(os.environ.get("ULTRON_TTS_KEY")),
+        "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY")),
+    }
+    s["url_from_env"] = bool(os.environ.get("ULTRON_TTS_URL", "").strip())
+    return s
+
+
+def save_settings(new: dict[str, Any]) -> dict[str, Any]:
+    """Save what the HUD sent. An empty api_key keeps the saved key; "-" deletes it."""
+    old = settings()
+    merged = {
+        "provider": new.get("provider", old["provider"]),
+        "effect": new.get("effect", old["effect"]),
+    }
+    if merged["provider"] not in PROVIDERS:
+        raise ValueError("unknown voice provider")
+    for group in ("edge", "custom", "elevenlabs"):
+        part = dict(old[group])
+        incoming = new.get(group) if isinstance(new.get(group), dict) else {}
+        for k in part:
+            v = incoming.get(k)
+            if not isinstance(v, str):
+                continue
+            if k == "api_key":
+                part[k] = "" if v.strip() == "-" else (v.strip() or part[k])
+            else:
+                part[k] = v.strip()[:500]
+        merged[group] = part
+    url = merged["custom"]["url"]
+    if url and not re.match(r"^https?://", url, re.I):
+        raise ValueError("the TTS server address must start with http:// or https://")
+    f = _file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
+    return public_settings()
+
+
+_EDGE_LIST: list[dict[str, str]] = []
+
+
+def edge_voices() -> list[dict[str, str]]:
+    """Edge's neural voices for the languages Ultron speaks (fetched once, online)."""
+    if not _EDGE_LIST:
+        import edge_tts
+
+        for v in asyncio.run(edge_tts.list_voices()):
+            lang = v.get("Locale", "")[:2].lower()
+            if lang in LANGS:
+                _EDGE_LIST.append(
+                    {
+                        "name": v["ShortName"],
+                        "lang": lang,
+                        "locale": v.get("Locale", ""),
+                        "gender": v.get("Gender", ""),
+                    }
+                )
+    return _EDGE_LIST
+
+
 def is_hindi(text: str) -> bool:
     """Devanagari, or mostly Hindi words written in Latin letters."""
     if re.search("[\u0900-\u097f]", text):
@@ -53,79 +208,8 @@ def is_hindi(text: str) -> bool:
     return hits >= 2 and hits >= 0.25 * len(words)
 
 
-def pick_voice(text: str, voice: str | None = None, hint: str | None = None) -> str:
-    """The Edge voice for this sentence: its language decides, then the user's choice."""
-    from ultron import lang
-
-    code = lang.text_language(text, hint) if lang.multilingual() else "en"
-    if code in ("ja", "zh", "es"):
-        return {"ja": JA_VOICE, "zh": ZH_VOICE, "es": ES_VOICE}[code]
-    return HINDI_VOICE if is_hindi(text) else voice or VOICE
-
-
-def _per_lang(name: str, code: str) -> str:
-    return (
-        os.environ.get(f"{name}_{code.upper()}", "").strip()
-        or os.environ.get(name, "").strip()
-    )
-
-
-def _local_tts(text: str, code: str) -> tuple[np.ndarray, int] | None:
-    """Your own voice server (ULTRON_TTS_URL), e.g. 声坊 on this PC."""
-    url = os.environ.get("ULTRON_TTS_URL", "").strip()
-    if not url:
-        return None
-    import httpx
-    import soundfile as sf
-
-    r = httpx.post(
-        url,
-        json={"text": text, "lang": code, "voice": _per_lang("ULTRON_TTS_VOICE", code)},
-        timeout=float(os.environ.get("ULTRON_TTS_TIMEOUT", "8")),
-    )
-    r.raise_for_status()
-    data, sr = sf.read(io.BytesIO(r.content), dtype="float32")
-    return data, sr
-
-
-def _elevenlabs(text: str, code: str) -> tuple[np.ndarray, int] | None:
-    """ElevenLabs: one multilingual voice speaks every language with the same timbre."""
-    key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
-    voice = _per_lang("ELEVENLABS_VOICE", code)
-    if not key or not voice:
-        return None
-    import httpx
-
-    model = os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2")
-    body = {"text": text, "model_id": model}
-    if "multilingual_v2" not in model:  # v2 rejects/ignores language_code
-        body["language_code"] = code
-    r = httpx.post(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
-        params={"output_format": "pcm_24000"},  # raw 16-bit mono: nothing to decode
-        headers={"xi-api-key": key},
-        json=body,
-        timeout=15,
-    )
-    r.raise_for_status()
-    return np.frombuffer(r.content, dtype="<i2").astype(np.float32) / 32768.0, 24000
-
-
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
-    """Metallic resonance + a second, slightly late voice + a faint digital buzz.
-    If the effect fails (scipy can trip over a half-imported torch on another
-    thread), the clean voice is returned: never silence."""
-    try:
-        return _fx(audio, sr, amount)
-    except Exception as exc:
-        import logging
-
-        logging.getLogger("ultron.voice").warning("Voice effect skipped: %s", exc)
-        x = audio.mean(axis=1) if audio.ndim > 1 else audio
-        return np.asarray(x, dtype=np.float32)
-
-
-def _fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
+    """Metallic resonance + a second, slightly late voice + a faint digital buzz."""
     from scipy.signal import butter, lfilter
 
     k = float(os.environ.get("ULTRON_FX", "1")) if amount is None else amount
@@ -164,51 +248,98 @@ def warm() -> None:
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
-def synth(
-    text: str, voice: str | None = None, hint: str | None = None
-) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with the Ultron effect, sample rate).
-
-    Tries your voice server, then ElevenLabs, then Edge; raises if none works (the
-    desktop app then uses the offline Windows voice)."""
-    import logging
-
-    from ultron import lang
-
-    code = lang.text_language(text, hint) if lang.multilingual() else "en"
-    for source in (_local_tts, _elevenlabs):
-        try:
-            got = source(text, code)
-        except Exception as exc:  # a voice server being down must not silence Ultron
-            logging.getLogger("ultron.voice").warning(
-                "%s failed (%s); trying the next voice", source.__name__, exc
-            )
-            continue
-        if got is not None:
-            return fx(*got), got[1]
-    if os.environ.get("ULTRON_EDGE", "1").strip() in ("0", "false", "off"):
-        raise RuntimeError("no voice configured (ULTRON_EDGE=0)")
-    return _edge_synth(text, pick_voice(text, voice, hint))
-
-
-def _edge_synth(text: str, edge_voice: str) -> tuple[np.ndarray, int]:
+def _edge(text: str, voice: str, rate: str = "+0%", pitch: str = "+0Hz") -> bytes:
     import edge_tts
-    import soundfile as sf
 
     async def grab() -> bytes:
         buf = b""
         async for chunk in edge_tts.Communicate(
-            text,
-            edge_voice,
-            rate=RATE,
-            pitch=PITCH,
+            text, voice, rate=rate, pitch=pitch
         ).stream():
             if chunk["type"] == "audio":
                 buf += chunk["data"]
         return buf
 
-    data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
-    return fx(data, sr), sr
+    return asyncio.run(grab())
+
+
+def _custom(text: str, c: dict[str, str], lang: str) -> bytes:
+    """An OpenAI-style /v1/audio/speech server: Shengfang, or any other."""
+    import httpx
+
+    if not c["url"]:
+        raise RuntimeError("no TTS server address set")
+    key = c["api_key"] or os.environ.get("ULTRON_TTS_KEY", "")
+    r = httpx.post(
+        c["url"],
+        json={
+            "model": c["model"] or "tts-1",
+            "input": text,
+            "voice": c["voice"] or "default",
+            "response_format": "wav",
+            "language": lang,
+        },
+        headers={"Authorization": f"Bearer {key}"} if key else {},
+        timeout=60,
+    )
+    r.raise_for_status()
+    return r.content
+
+
+def _elevenlabs(text: str, e: dict[str, str]) -> bytes:
+    from ultron.speech.elevenlabs_tts import ElevenLabsTTSBackend
+
+    tts = ElevenLabsTTSBackend(
+        api_key=e["api_key"], model=e["model"], voice_id=e["voice_id"]
+    )
+    return tts.synthesize(text, output_format="wav").audio
+
+
+def synth(
+    text: str, voice: str | None = None, hint: str | None = None
+) -> tuple[np.ndarray, int]:
+    """Text -> (mono float32 audio, sample rate) in the chosen voice.
+
+    ``voice`` is the desktop app's own pick for the English Ultron voice. ``hint`` is
+    the language you last spoke: a short Latin reply ("OK.", "Sí.") follows it.
+    Needs internet except with a local custom server.
+    """
+    import soundfile as sf
+
+    s = settings()
+    provider, lang = s["provider"], language(text)
+    if (
+        lang == "en"
+        and hint in EDGE_DEFAULTS
+        and hint != "en"
+        and len(re.findall(r"\w+", text)) <= 3
+    ):
+        lang = hint
+    if provider == "custom":
+        data = _custom(text, s["custom"], lang)
+    elif provider == "elevenlabs":
+        data = _elevenlabs(text, s["elevenlabs"])
+    elif provider == "edge":
+        data = _edge(text, s["edge"].get(lang) or EDGE_DEFAULTS[lang])
+    else:
+        name = ULTRON_VOICES.get(lang) or voice or VOICE
+        data = _edge(text, name, RATE, PITCH)
+    audio, sr = sf.read(io.BytesIO(data), dtype="float32")
+    effect = s["effect"]
+    if (
+        effect is None
+    ):  # the Ultron voice keeps its effect (ULTRON_FX), others are clean
+        effect = None if provider == "ultron" else 0.0
+    try:
+        return fx(audio, sr, effect), sr
+    except Exception:  # found live: a broken scipy import must not silence Ultron
+        import logging
+
+        logging.getLogger("ultron.voice").warning(
+            "Voice effect failed; speaking without it", exc_info=True
+        )
+        x = audio.mean(axis=1) if audio.ndim > 1 else audio
+        return x.astype(np.float32), sr
 
 
 def wav_bytes(
@@ -236,16 +367,6 @@ if __name__ == "__main__":
         "Aaj Hyderabad mein clear sky hai, temperature 23.7°C aur feels like 24.9°C."
     )
     assert is_hindi("नमस्ते सर")
-    assert pick_voice("好的先生，计算器已经打开了。") == ZH_VOICE
-    assert pick_voice("はい、電卓を開きました。") == JA_VOICE
-    assert (
-        pick_voice("Done, sir. Chrome is open.", "en-GB-RyanNeural")
-        == "en-GB-RyanNeural"
-    )
-    assert pick_voice("已经在 Chrome 里打开了 YouTube。") == ZH_VOICE
-    assert pick_voice("Listo, señor. Abrí el navegador.") == ES_VOICE
-    assert pick_voice("Vale.", hint="es") == ES_VOICE
-    assert pick_voice("Vale.") != ES_VOICE  # no hint: can't tell, stays English
     assert not is_hindi("It's 12:26 AM. Your latest email is from GitHub.")
     assert not is_hindi("Open my email and read the latest message to me.")
     print("ultron fx ok")
