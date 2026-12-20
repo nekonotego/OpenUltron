@@ -75,6 +75,16 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 }
 
 
+_USAGE_HOSTS = (
+    "api.openai.com",
+    "api.anthropic.com",
+    "generativelanguage.googleapis.com",
+    "api.deepseek.com",
+    "openrouter.ai",
+    "integrate.api.nvidia.com",
+)
+
+
 def fit_for_provider(url: str, body: dict[str, Any]) -> dict[str, Any]:
     """Drop what a provider refuses. OpenAI's GPT-6 models and Anthropic's Claude
     4.7+ (OpenAI-compatible endpoint) answer 400 to any temperature below 1."""
@@ -651,7 +661,9 @@ def _chat_stream(  # -> Generator[str, None, dict]
         body.pop("reasoning_effort")
         fit_for_provider(url, body)
         # Token counts in the last chunk, for "how much have you used" (usage_meter).
-        body["stream_options"] = {"include_usage": True}
+        # Only where it is documented to work: an unknown field can be a 400 elsewhere.
+        if any(h in url for h in _USAGE_HOSTS):
+            body["stream_options"] = {"include_usage": True}
     content, calls, t = "", {}, time.time()
     usage: dict[str, Any] | None = None
     seen_model = model_id

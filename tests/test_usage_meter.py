@@ -11,6 +11,7 @@ from ultron.server import usage_meter as um
 @pytest.fixture(autouse=True)
 def home(monkeypatch, tmp_path):
     monkeypatch.setattr(um, "_dir", lambda: tmp_path)
+    um._CACHE.clear()
     return tmp_path
 
 
@@ -105,3 +106,49 @@ def test_brain_has_the_tool():
     assert "api_usage" in names
     out = json.loads(b._run_tool_raw("t", "api_usage", {"period": "today"}))
     assert "usd" in out and "by_model" in out
+
+
+def test_unknown_provider_is_not_sent_stream_options(monkeypatch):
+    from ultron.server import ultron_brain as b
+
+    seen = {}
+
+    class Resp:
+        status_code, is_error = 200, False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_lines(self):
+            yield "data: [DONE]"
+
+    def stream(method, url, json, headers, timeout):
+        seen["body"] = json
+        return Resp()
+
+    monkeypatch.setattr(b.httpx, "stream", stream)
+    monkeypatch.setattr(
+        b,
+        "_endpoint",
+        lambda m: (
+            "https://api.z.ai/api/paas/v4/chat/completions",
+            {"Authorization": "x"},
+            "glm",
+        ),
+    )
+    list(b._chat_stream([{"role": "user", "content": "hi"}]))
+    assert "stream_options" not in seen["body"]
+
+
+def test_summary_cache_sees_new_calls(home):
+    um.record("claude-haiku-5-5", {"prompt_tokens": 10, "completion_tokens": 1})
+    assert um.summary("today")["calls"] == 1
+    time.sleep(0.01)
+    um.record("claude-haiku-5-5", {"prompt_tokens": 10, "completion_tokens": 1})
+    assert um.summary("today")["calls"] == 2

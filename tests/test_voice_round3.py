@@ -378,3 +378,31 @@ def test_voiceprint_learns_only_from_clear_matches(monkeypatch, tmp_path):
     assert v.THRESHOLD == pytest.approx(0.25)
     v._owner.cache_clear()
     v._live.cache_clear()
+
+
+def test_learned_voiceprint_cannot_drift_away(monkeypatch, tmp_path):
+    from ultron import voice_id as v
+
+    owner = np.zeros(256, np.float32)
+    owner[0] = 1
+    monkeypatch.setattr(v, "PRINT", tmp_path / "owner.npy")
+    monkeypatch.setattr(v, "LIVE", tmp_path / "owner-live.npy")
+    np.save(v.PRINT, owner)
+    v._owner.cache_clear()
+    v._live.cache_clear()
+    other = np.zeros(256, np.float32)
+    other[0], other[1] = (
+        0.45,
+        0.893,
+    )  # a clear-enough match, but someone pulling it away
+    for _ in range(40):
+        v._learn(other / np.linalg.norm(other))
+    live = v._live()
+    assert live is None or float(live @ owner) >= v.MAX_DRIFT - 1e-6
+    v._owner.cache_clear()
+    v._live.cache_clear()
+
+
+def test_talk_mode_without_voiceprint_needs_the_addressed_check():
+    src = Path(d.__file__).read_text(encoding="utf-8")
+    assert "follow=not voice_id.active()" in src

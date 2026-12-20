@@ -33,6 +33,8 @@ THRESHOLD = float(os.environ.get("ULTRON_VOICE_ID", "0.25"))
 # this room), so the match gets better with use. Only clear matches teach it.
 LIVE = DIR / "owner-live.npy"
 LEARN_FROM = 0.40
+# ...and never drifts far from the voice setup, so nobody can slowly teach it theirs.
+MAX_DRIFT = 0.80  # the learned print must stay this similar to the set-up one
 MIN_SECONDS = 0.8  # shorter clips ("yes", "stop") can't be judged: let them through
 SR = 16000
 # Read-aloud lines for learning a voice, like phone assistants use.
@@ -182,6 +184,10 @@ def _learn(e: np.ndarray) -> None:
     if base is None:
         base = _owner()
     new = 0.9 * base + 0.1 * e
+    new = new / np.linalg.norm(new)
+    if float(new @ _owner()) < MAX_DRIFT:
+        log.info("Voiceprint not updated: would drift too far from the voice setup")
+        return
     try:
         np.save(LIVE, new / np.linalg.norm(new))
         _live.cache_clear()

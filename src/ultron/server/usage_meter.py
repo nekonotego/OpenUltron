@@ -116,7 +116,25 @@ def _since(period: str) -> float:
     return start.timestamp()  # today
 
 
+_CACHE: dict[str, Any] = {}
+
+
 def summary(period: str = "today") -> dict[str, Any]:
+    """Cached until the log or the price file changes (the window asks every 2.5 s)."""
+    key = []
+    for f in (log_file(), _dir() / "ultron-prices.json"):
+        try:
+            st = f.stat()
+            key.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            key.append(None)
+    stamp = (period, tuple(key), _since("today"))
+    if _CACHE.get("stamp") != stamp:
+        _CACHE.update(stamp=stamp, value=_summary(period))
+    return _CACHE["value"]
+
+
+def _summary(period: str = "today") -> dict[str, Any]:
     """Calls, tokens and estimated USD for today, yesterday, week, month or all."""
     period = (
         period if period in ("today", "yesterday", "week", "month", "all") else "today"

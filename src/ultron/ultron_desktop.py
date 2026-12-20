@@ -1066,8 +1066,16 @@ class Ears:
             loud = level > max(noise * (over if echoing else 3), 500)
             if talk and loud:
                 self.app.set_state("hearing")
+                # No voiceprint: anyone in the room, or the TV, would be answered.
+                # Then each sentence must pass the "said to Ultron?" check too.
                 self._hear(
-                    stream, stt, [*pre, chunk], noise, wake_word=False, talk=True
+                    stream,
+                    stt,
+                    [*pre, chunk],
+                    noise,
+                    wake_word=False,
+                    follow=not voice_id.active(),
+                    talk=True,
                 )
                 pre.clear()
             elif follow and loud:
