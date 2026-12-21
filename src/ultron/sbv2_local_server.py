@@ -94,10 +94,11 @@ def main() -> None:
         sys.exit("ULTRON_SBV2_TOKEN is not set")
 
     sys.path.insert(0, os.getcwd())  # Style-Bert-VITS2's own folder
-    # Found live: under pythonw there is no stdout/stderr, and Style-Bert-VITS2 starts its
-    # pyopenjtalk worker with sys.executable (pythonw too), whose logger then crashes, so
-    # the worker never listens. Give this process somewhere to write, and start the worker
-    # with python.exe: Style-Bert-VITS2 already starts it with its console hidden (SW_HIDE).
+    # Found live: under pythonw there is no stdout/stderr, and Style-Bert-VITS2
+    # starts its pyopenjtalk worker with sys.executable (pythonw too), whose logger
+    # then crashes, so the worker never listens. Give this process somewhere to
+    # write, and start the worker with python.exe: Style-Bert-VITS2 already starts
+    # it with its console hidden (SW_HIDE).
     if sys.stdout is None or sys.stderr is None:
         sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
     if os.path.basename(sys.executable).lower() == "pythonw.exe":
