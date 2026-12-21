@@ -455,9 +455,7 @@ def _window_image(app: str):
     asked to read the ChatGPT app behind Chrome, Ultron only saw Chrome."""
     from ctypes import wintypes
 
-    from PIL import Image
-
-    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+    user32 = ctypes.windll.user32
     want, found = app.lower(), []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -474,8 +472,26 @@ def _window_image(app: str):
     if not found:
         return None, f"No open window called {app!r}."
     hwnd = found[0]
-    if user32.IsIconic(hwnd):
-        return None, f"The {app} window is minimized; restore it and ask again."
+    # A minimized window isn't drawn at all, so there is nothing to copy. Show it
+    # without taking focus from what you are doing, copy it, and minimize it again
+    # (it appears for about half a second).
+    was_min = bool(user32.IsIconic(hwnd))
+    if was_min:
+        user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+        time.sleep(0.6)  # let it draw
+    try:
+        return _print_window(hwnd, app)
+    finally:
+        if was_min:
+            user32.ShowWindow(hwnd, 7)  # SW_SHOWMINNOACTIVE
+
+
+def _print_window(hwnd, app: str):
+    from ctypes import wintypes
+
+    from PIL import Image
+
+    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
     rect = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     w, h = rect.right - rect.left, rect.bottom - rect.top

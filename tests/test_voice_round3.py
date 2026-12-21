@@ -407,7 +407,7 @@ def test_learned_voiceprint_cannot_drift_away(monkeypatch, tmp_path):
 
 def test_talk_mode_without_voiceprint_needs_the_addressed_check():
     src = Path(d.__file__).read_text(encoding="utf-8")
-    assert "follow=not voice_id.active()" in src
+    assert "or not voice_id.active()" in src
 
 
 def test_echo_only_while_ultron_could_be_heard():
@@ -491,3 +491,59 @@ def test_remember_words_never_count_as_forget():
         "忘掉这个",
         r"\b(remember|don'?t forget|note (that|down)|keep in mind|yaad rakh|save (this|that))\b",  # noqa: E501
     )
+
+
+def test_context_is_the_shared_recent_chat(monkeypatch):
+    # Found live: context didn't carry over (PC kept its own 12 lines, lost on restart,
+    # never saw what was typed in the window).
+    now = time.time()
+    entries = [
+        {"ts": now - 3600, "role": "user", "text": "an hour ago"},
+        {
+            "ts": now - 600,
+            "role": "user",
+            "text": "打开 ChatGPT",
+        },  # typed in the window
+        {"ts": now - 590, "role": "ultron", "text": "已经打开了，先生。"},
+        {
+            "ts": now - 1,
+            "role": "user",
+            "text": "它说了什么？",
+        },  # this sentence, already shared
+    ]
+
+    class R:
+        def json(self):
+            return {"entries": entries}
+
+    monkeypatch.setattr(d.httpx, "get", lambda *a, **k: R())
+    b = d.Brain.__new__(d.Brain)
+    b.history = []
+    ctx = b._context("它说了什么？")
+    assert [m["content"] for m in ctx] == [
+        "打开 ChatGPT",
+        "已经打开了，先生。",
+        "它说了什么？",
+    ]
+    assert [m["role"] for m in ctx] == ["user", "assistant", "user"]
+
+
+def test_context_falls_back_to_local_lines(monkeypatch):
+    def down(*a, **k):
+        raise ConnectionError
+
+    monkeypatch.setattr(d.httpx, "get", down)
+    b = d.Brain.__new__(d.Brain)
+    b.history = [
+        {"role": "user", "content": "a"},
+        {"role": "assistant", "content": "b"},
+        {"role": "user", "content": "c"},
+    ]
+    assert [m["content"] for m in b._context("c")] == ["a", "b", "c"]
+
+
+def test_always_talk_option_exists_and_needs_the_addressed_check():
+    src = Path(d.__file__).read_text(encoding="utf-8")
+    assert '"always_talk": False' in src
+    assert "follow=(always and not self.app.hud_talk) or not voice_id.active()" in src
+    assert lang._MENU["zh"]["Talk without the wake word"]

@@ -64,6 +64,9 @@ _DEFAULTS = {
     "follow_up_s": 8,
     "pause_s": 1.1,
     "save_samples": False,
+    # Talk without "Ultron" even with the window closed. Each sentence must still be
+    # your voice (voiceprint) and pass the "said to Ultron?" check.
+    "always_talk": False,
 }
 _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
@@ -770,6 +773,26 @@ class Brain:
         if text.strip():
             threading.Thread(target=post, daemon=True, name="ultron-share").start()
 
+    def _context(self, text: str) -> list[dict]:
+        """The recent conversation, wherever it happened. Found live: context didn't
+        carry over, because the PC kept its own 12 lines, separate from what you typed
+        in the window or the phone, and lost them on every restart. Now the shared chat
+        of the last 30 minutes (up to 24 lines), ending with this sentence."""
+        lines: list[dict] = []
+        try:
+            r = httpx.get(f"{API}/v1/ultron/history", params={"limit": 40}, timeout=3)
+            cutoff = time.time() - 30 * 60
+            for e in r.json().get("entries", []):
+                if e.get("ts", 0) >= cutoff and e.get("text"):
+                    role = "assistant" if e.get("role") == "ultron" else "user"
+                    lines.append({"role": role, "content": e["text"]})
+        except Exception:
+            lines = list(self.history[-12:-1])
+        lines = lines[-23:]
+        if lines and lines[-1]["role"] == "user" and lines[-1]["content"] == text:
+            lines.pop()  # our own share of this sentence may already be there
+        return [*lines, {"role": "user", "content": text}]
+
     def ask(self, text: str, on_text=None) -> str:
         self.history.append({"role": "user", "content": text})
         self._share("user", text)
@@ -780,7 +803,7 @@ class Brain:
                 "role": "assistant",
                 "content": "I am Ultron, sir, an Artificial Intelligence created by your creator.",
             },
-            *self.history[-12:],
+            *self._context(text),
         ]
         gen = self.mouth.gen
         full = pending = ""
@@ -1084,7 +1107,8 @@ class Ears:
             # Found live: with the window open the user just talked, never said
             # "Ultron", and got nothing back. With the window open and on screen,
             # everything you say is for Ultron.
-            talk = self.app.hud_talk and not mouth.speaking
+            always = bool(s.get("always_talk"))
+            talk = (self.app.hud_talk or always) and not mouth.speaking
             # While Ultron talks (and for the room's echo just after) its own voice reaches the
             # mic, so only a much louder voice counts.
             echoing = mouth.speaking or time.time() - mouth.last_spoke < 0.6
@@ -1101,7 +1125,9 @@ class Ears:
                     [*pre, chunk],
                     noise,
                     wake_word=False,
-                    follow=not voice_id.active(),
+                    # Always-on: people in the room talk to each other, so it must
+                    # also sound like it was said to Ultron.
+                    follow=(always and not self.app.hud_talk) or not voice_id.active(),
                     talk=True,
                 )
                 pre.clear()
@@ -1849,6 +1875,11 @@ class UltronApp:
                 lang.menu("Private voice (offline, robotic)"),
                 self._toggle("private_voice"),
                 checked=lambda _i: self.s["private_voice"],
+            ),
+            Item(
+                lang.menu("Talk without the wake word"),
+                self._toggle("always_talk"),
+                checked=lambda _i: bool(self.s.get("always_talk")),
             ),
             Item(
                 lang.menu("Dictation (Ctrl+Alt+Space)"),
