@@ -61,6 +61,34 @@ try {
     Pop-Location
     if ($rc -ne 0) { throw "npm install failed" }
 
+    # Seeing the screen ("what does ChatGPT say?") needs a small local vision model:
+    # screenshots never leave the PC. Ollama runs it; it stays in the tray.
+    # A failure here never stops the setup: Ultron works without it, only blind.
+    Say "Local vision model (Ollama, about 3 GB the first time)"
+    try {
+        if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
+            winget install -e --id Ollama.Ollama --accept-source-agreements --accept-package-agreements --silent
+            $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+            $local = Join-Path $env:LOCALAPPDATA "Programs\Ollama"
+            if (Test-Path (Join-Path $local "ollama.exe")) { $env:Path = "$local;$env:Path" }
+        }
+        if (Get-Command ollama -ErrorAction SilentlyContinue) {
+            # Right after installing, Ollama's server may not be up yet: start it hidden.
+            try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:11434 | Out-Null }
+            catch {
+                Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden
+                Start-Sleep -Seconds 5
+            }
+            $vision = if ($env:ULTRON_VISION_MODEL) { $env:ULTRON_VISION_MODEL } else { "qwen3.5:2b" }
+            ollama pull $vision
+            if ($LASTEXITCODE -ne 0) { Write-Host "Vision model not downloaded; Ultron can't see the screen yet." -ForegroundColor Yellow }
+        } else {
+            Write-Host "Ollama not installed; Ultron can't see the screen yet." -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host "Vision setup skipped: $_" -ForegroundColor Yellow
+    }
+
     Say "5/5 Settings"
     $cfgDir = Join-Path $env:USERPROFILE ".openjarvis"
     New-Item -ItemType Directory -Force $cfgDir | Out-Null

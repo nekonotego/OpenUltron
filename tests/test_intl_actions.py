@@ -125,3 +125,49 @@ def test_browser_click_check_covers_other_languages():
 def test_open_another_copy_in_other_languages():
     assert re.search(lang.NEW_INTL, "再开一个记事本")
     assert re.search(lang.NEW_INTL, "新しいメモ帳を開いて")
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "你现在看看我的ChatGPT",
+        "你自己现在看它的回复",
+        "ChatGPTの画面を読んで",
+        "léeme lo que dice ChatGPT",
+    ],
+)
+def test_screen_requests_from_live_test(said):
+    # Found live: both were refused with "Only look at the screen when the user asks".
+    from ultron.server import assistant_tools as at
+
+    assert at._asked(
+        said,
+        r"\b(screen|display|monitor|window|looking at|on my (pc|laptop|computer)|dekh|see this|what('s| is) this)\b",
+    )
+
+
+def test_read_screen_can_name_a_window(monkeypatch):
+    from ultron.server import assistant_tools as at
+
+    seen = {}
+    monkeypatch.setattr(
+        at,
+        "read_screen",
+        lambda q, app="": seen.update(q=q, app=app) or "It says done.",
+    )
+    out = at.run(
+        "read_screen", {"question": "what does it say", "app": "ChatGPT"}, "看看ChatGPT"
+    )
+    assert out == {"final": "It says done."} and seen["app"] == "ChatGPT"
+    schema = next(t for t in at.TOOLS if t["function"]["name"] == "read_screen")
+    assert "app" in schema["function"]["parameters"]["properties"]
+
+
+def test_standby_ends_the_follow_up_window():
+    from pathlib import Path
+
+    from ultron import ultron_desktop as d
+
+    src = Path(d.__file__).read_text(encoding="utf-8")
+    i = src.index('"on standby or closed"')
+    assert "self.conversing = False" in src[i : i + 600]

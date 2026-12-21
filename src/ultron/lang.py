@@ -313,8 +313,10 @@ INTENT_EXTRA = {
     ),
     "forget": r"忘掉|忘记|忘記|删除|刪除|删掉|刪掉|忘れて|削除|消して|(?<![a-z])olvida(?![a-z])|(?<![a-z])borra(?![a-z])|(?<![a-z])elimina(?![a-z])",  # noqa: E501
     "screen": (
+        # Found live: "你现在看看我的ChatGPT" / "你自己现在看它的回复" were refused.
+        r"看(看|一下|一看|下|它|这|這|那|我的)|你看|帮我看|幫我看|读一下|讀一下|念一下|上面写|上面寫|写了什么|寫了什麼|回了什么|回了什麼|"
         r"屏幕|螢幕|画面|窗口|視窗|看看这|看看這|这是什么|這是什麼|"
-        r"スクリーン|これは何|見て|(?<![a-z])pantalla(?![a-z])|(?<![a-z])ventana(?![a-z])|qu[eé] es esto|mira esto"  # noqa: E501
+        r"スクリーン|これは何|見て|みて|読んで|(?<![a-z])l[eé]e(me)?(?![a-z])|(?<![a-z])pantalla(?![a-z])|(?<![a-z])ventana(?![a-z])|qu[eé] es esto|mira esto"  # noqa: E501
     ),
     "clipboard": r"剪贴板|剪貼簿|复制|複製|粘贴|貼上|クリップボード|コピー|貼り付け|portapapeles|(?<![a-z])copia(?![a-z])|(?<![a-z])pega(?![a-z])",  # noqa: E501
 }

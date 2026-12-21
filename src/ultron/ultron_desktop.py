@@ -1716,8 +1716,13 @@ class UltronApp:
                     log.info(
                         "Talk mode %s (the window is %s)",
                         "on" if talk else "off",
-                        "open" if talk else "closed",
+                        "open" if talk else "on standby or closed",
                     )
+                    if not talk:
+                        # Found live: on standby it still answered for a few seconds
+                        # (the follow-up window after its last reply). Standby means
+                        # only "Ultron" wakes it.
+                        self.conversing = False
                 self.hud_talk = talk
                 vision = bool(d.get("vision_on"))
                 float_hud(vision and bool(d.get("vision_mini")))

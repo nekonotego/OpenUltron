@@ -130,8 +130,10 @@ TOOLS = [
     ),
     _fn(
         "read_screen",
-        "Look at the user's screen (local vision model, private) and answer a question about it.",
-        {"question": _S},
+        "Look at the user's screen (local vision model, private) and answer a question about it. "
+        "Give app (part of a window title, e.g. 'ChatGPT') to read that window even when "
+        "other windows cover it.",
+        {"question": _S, "app": _S},
     ),
     _fn(
         "media_control",
@@ -447,10 +449,85 @@ def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, 
 # -- screen ------------------------------------------------------------------------
 
 
-def read_screen(question: str) -> str:
+def _window_image(app: str):
+    """A picture of one app's window even when other windows cover it (PrintWindow with
+    PW_RENDERFULLCONTENT, which Chrome/Electron apps such as ChatGPT need). Found live:
+    asked to read the ChatGPT app behind Chrome, Ultron only saw Chrome."""
+    from ctypes import wintypes
+
+    from PIL import Image
+
+    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+    want, found = app.lower(), []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if want in buf.value.lower():
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(each, 0)
+    if not found:
+        return None, f"No open window called {app!r}."
+    hwnd = found[0]
+    if user32.IsIconic(hwnd):
+        return None, f"The {app} window is minimized; restore it and ask again."
+    rect = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    w, h = rect.right - rect.left, rect.bottom - rect.top
+    if w <= 0 or h <= 0:
+        return None, f"The {app} window has no size."
+    src = user32.GetWindowDC(hwnd)
+    mem = gdi32.CreateCompatibleDC(src)
+    bmp = gdi32.CreateCompatibleBitmap(src, w, h)
+    gdi32.SelectObject(mem, bmp)
+    try:
+        user32.PrintWindow(hwnd, mem, 2)  # PW_RENDERFULLCONTENT
+
+        class BMI(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wintypes.DWORD),
+                ("biWidth", wintypes.LONG),
+                ("biHeight", wintypes.LONG),
+                ("biPlanes", wintypes.WORD),
+                ("biBitCount", wintypes.WORD),
+                ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD),
+                ("biXPelsPerMeter", wintypes.LONG),
+                ("biYPelsPerMeter", wintypes.LONG),
+                ("biClrUsed", wintypes.DWORD),
+                ("biClrImportant", wintypes.DWORD),
+            ]
+
+        info = BMI(ctypes.sizeof(BMI), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        data = ctypes.create_string_buffer(w * h * 4)
+        gdi32.GetDIBits(mem, bmp, 0, h, data, ctypes.byref(info), 0)
+        img = Image.frombuffer("RGB", (w, h), data, "raw", "BGRX", 0, 1)
+    finally:
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem)
+        user32.ReleaseDC(hwnd, src)
+    if img.getextrema() in (((0, 0), (0, 0), (0, 0)),):
+        return (
+            None,
+            f"The {app} window drew nothing (bring it to the front and ask again).",
+        )
+    return img, ""
+
+
+def read_screen(question: str, app: str = "") -> str:
     from PIL import ImageGrab
 
-    img = ImageGrab.grab()
+    if app.strip():
+        img, why = _window_image(app.strip())
+        if img is None:
+            return why
+    else:
+        img = ImageGrab.grab()
     # ponytail: 896 px reads ~5 s warm on a GTX 1650 (1280 px: ~9 s); first use adds model load time.
     img.thumbnail((896, 896))
     buf = io.BytesIO()
@@ -758,7 +835,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return "Only look at the screen when the user asks about their screen."
         # The local model's answer goes straight to the user; the cloud model never sees it.
         return {
-            "final": read_screen(str(args.get("question", "")))
+            "final": read_screen(
+                str(args.get("question", "")), str(args.get("app") or "")
+            )
             or "I couldn't make out the screen."
         }
 

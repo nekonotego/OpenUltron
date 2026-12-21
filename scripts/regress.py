@@ -175,11 +175,12 @@ def live() -> None:
         check(f"HUD :{HUD.rsplit(':', 1)[1]}", False, str(e))
     for route in ("apps", "actions", "events", "bugbounty"):
         check(f"GET /v1/ultron/{route}", http(f"/v1/ultron/{route}")[0] == 200)
-    # security guards (403 = blocked); 5173 is the trading bot's UI
+    # security guards (403 = blocked). Found live: the desktop install's own window
+    # runs on :5173, so a fixed :5173 "foreign" origin was allowed: the check failed.
+    foreign = "http://evil.example"
     check(
-        "blocks origin :5173",
-        http("/v1/ultron/reply", {"messages": []}, origin="http://localhost:5173")[0]
-        == 403,
+        "blocks a foreign origin",
+        http("/v1/ultron/reply", {"messages": []}, origin=foreign)[0] == 403,
     )
     check(
         "blocks foreign origin",
