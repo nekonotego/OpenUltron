@@ -1,0 +1,208 @@
+"""Why: Ultron felt slow (it always waited 1.1 s, then the whole first sentence) and cut
+"帮我设计一个 ... 10分钟的计时器" into two requests. It must answer a finished sentence
+sooner, wait longer for an unfinished one, and always answer in the language you set."""
+
+import queue
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from ultron import lang, ultron_voice
+from ultron import ultron_desktop as ud
+
+STEP = ud.CHUNK / ud.SR
+LOUD, SOFT, QUIET = 1500, 330, 20
+
+
+class Mic:
+    """A mic on a simulated clock: chunks pile up while Ultron is busy."""
+
+    def __init__(self, monkeypatch, *parts):
+        self.levels = [lv for lv, secs in parts for _ in range(round(secs / STEP))]
+        self.now = 1000.0
+        self.t0, self.i = self.now, 0
+        monkeypatch.setattr(ud.time, "time", lambda: self.now)
+
+    def waiting(self):
+        return max(0, int((self.now - self.t0) / STEP + 1e-6) - self.i)
+
+    def read(self):
+        self.i += 1
+        self.now = max(self.now, self.t0 + self.i * STEP)
+        lv = self.levels[self.i - 1] if self.i <= len(self.levels) else QUIET
+        return np.full(ud.CHUNK, lv, np.int16)
+
+
+def record(mic, answers, check_s=0.4):
+    """Run _record; returns (seconds until it stopped, audio, checks made)."""
+    asked = []
+
+    def finished(audio):
+        asked.append(len(audio) / ud.SR)
+        mic.now += check_s  # speech-to-text takes time; you may talk meanwhile
+        return answers[len(asked) - 1]
+
+    ears = SimpleNamespace(
+        app=SimpleNamespace(s={"pause_s": 1.1}), _read=lambda st: st.read()
+    )
+    start = mic.now
+    audio = ud.Ears._record(ears, mic, [], 30.0, finished=finished)
+    return mic.now - start, audio, asked
+
+
+def test_finished_sentence_is_answered_sooner(monkeypatch):
+    mic = Mic(monkeypatch, (LOUD, 1.6))
+    took, _, asked = record(mic, [True])
+    # was: 1.1 s of silence, then 0.4 s of speech-to-text = 1.5 s
+    assert len(asked) == 1 and took - 1.6 < 1.2
+
+
+def test_unfinished_sentence_stays_one(monkeypatch):
+    # "帮我设计一个" ... 1.4 s of thinking ... "10分钟的计时器"
+    mic = Mic(monkeypatch, (LOUD, 1.0), (QUIET, 1.44), (LOUD, 1.2))
+    _, audio, asked = record(mic, [False, True])
+    assert len(asked) == 2 and len(audio) / ud.SR > 3.6
+
+
+def test_talking_on_during_the_check_is_kept(monkeypatch):
+    mic = Mic(monkeypatch, (LOUD, 1.0), (QUIET, 0.8), (LOUD, 1.0))
+    _, audio, asked = record(mic, [True, True])
+    assert len(asked) == 2 and len(audio) / ud.SR > 2.8
+
+
+def test_a_slow_check_never_drops_what_came_meanwhile(monkeypatch):
+    mic = Mic(monkeypatch, (LOUD, 1.0), (QUIET, 0.8), (LOUD, 1.0))
+    _, audio, _ = record(mic, [False, True], check_s=3.0)
+    assert len(audio) / ud.SR > 2.8
+
+
+def test_soft_last_syllables_are_still_you_talking(monkeypatch):
+    mic = Mic(monkeypatch, (LOUD, 1.0), (SOFT, 0.4))
+    _, _, asked = record(mic, [True])
+    assert asked[0] > 1.9  # not 1.6: the soft part counts
+
+
+@pytest.mark.parametrize(
+    "text,code,cut",
+    [
+        ("帮我设计一个。", "zh", True),
+        ("然后继续,呃……", "zh", True),
+        ("帮我设计25分钟的计时器。", "zh", False),
+        ("算了,把它改成20分钟。", "zh", False),
+        ("你说它可以吗?", "zh", False),
+        ("ブラウザを開いて。", "ja", False),
+        ("こんにちは。", "ja", False),
+        ("明日の予定を", "ja", True),
+        ("Open Chrome and", "en", True),
+        ("Turn it on.", "en", False),
+        ("Quiero que", "es", True),
+        ("Abre el navegador.", "es", False),
+        ("", "zh", True),
+    ],
+)
+def test_unfinished(text, code, cut):
+    assert lang.unfinished(text, code) is cut
+
+
+def test_opening_clause():
+    assert lang.opening("先生，") is None  # too short to say alone
+    assert lang.opening("先生，10分钟计时器已设置，").group(1).endswith("已设置，")
+    assert lang.opening("It costs 1,000 dollars in all") is None
+
+
+def test_hear_reuses_the_check(monkeypatch):
+    """One finished sentence is transcribed once and reaches the brain once."""
+    mic = Mic(monkeypatch, (LOUD, 1.6))
+    calls, asked = [], queue.Queue()
+
+    def fake(stt, audio, model):
+        calls.append(len(audio))
+        mic.now += 0.4
+        return ud.Heard("打开浏览器。", "zh", -0.2, 1.0, 1.0)
+
+    monkeypatch.setattr(ud, "transcribe", fake)
+    monkeypatch.setattr(ud, "_stt_model", lambda: "x")
+    monkeypatch.setattr(ud.voice_id, "is_owner", lambda *a, **k: True)
+    monkeypatch.setattr(ud.voice_id, "active", lambda: False)
+    ears = ud.Ears.__new__(ud.Ears)
+    ears.burst_stt = object()
+    ears.kws = None
+    ears._read = lambda st: st.read()
+    ears.app = SimpleNamespace(
+        s={"pause_s": 1.1},
+        owner_at=0,
+        conversing=False,
+        set_state=lambda s: None,
+        mouth=SimpleNamespace(echo=lambda *a: False, said=[], turn=None),
+        brain=SimpleNamespace(ask=asked.put, history=[]),
+    )
+    ears._hear(mic, None, [], 30.0, wake_word=False)
+    assert asked.get(timeout=2) == "打开浏览器。"
+    assert len(calls) == 1
+
+
+def _brain(monkeypatch, deltas):
+    said = []
+    mouth = SimpleNamespace(gen=0, turn=None, say=said.append)
+
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_text(self):
+            yield from deltas
+
+    monkeypatch.setattr(ud.httpx, "stream", lambda *a, **k: Reply())
+    brain = ud.Brain(mouth)
+    monkeypatch.setattr(brain, "_share", lambda *a: None)
+    monkeypatch.setattr(brain, "_context", lambda t: [])
+    brain.ask("hi")
+    return [t for t in said if t]
+
+
+def test_only_the_first_clause_is_split(monkeypatch):
+    said = _brain(
+        monkeypatch, ["10分钟计时器已设置，", "8点提醒您。", "还需要别的，", "请说。"]
+    )
+    assert said == ["10分钟计时器已设置，", "8点提醒您。", "还需要别的，请说。"]
+
+
+@pytest.fixture
+def voice_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(ultron_voice, "_file", lambda: tmp_path / "voice.json")
+    monkeypatch.setenv("ULTRON_LANGS", "zh,en,ja,es")
+
+
+def test_fixed_reply_language(voice_file):
+    assert "language the user spoke" in lang.reply_rule()
+    ultron_voice.save_settings({"reply_lang": "ja"})
+    assert "Always reply in Japanese" in lang.reply_rule()
+    assert lang.ack("zh") == lang.ack("ja") and lang.is_japanese(lang.not_heard("en"))
+    ultron_voice.save_settings({"effect": 0})  # other changes keep it
+    assert lang.fixed_reply() == "ja"
+    with pytest.raises(ValueError):
+        ultron_voice.save_settings({"reply_lang": "xx"})
+
+
+def test_brain_is_told_last(voice_file, monkeypatch):
+    """The rule must be in the final instruction: the history is in other languages."""
+    from ultron.server import ultron_brain as ub
+
+    ultron_voice.save_settings({"reply_lang": "ja"})
+    seen = []
+
+    def fake(convo, *a, **k):
+        seen.append(convo)
+        yield "はい。"
+        return {"role": "assistant", "content": "はい。", "tool_calls": None}
+
+    monkeypatch.setattr(ub, "_chat_stream", fake)
+    ub.reply("t-reply-lang", [{"role": "user", "content": "讲个笑话"}])
+    assert "Always reply in Japanese" in seen[0][-1]["content"]

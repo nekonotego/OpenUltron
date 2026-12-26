@@ -139,6 +139,43 @@ def pick_language(probs: list[tuple[str, float]], allowed: list[str] | None = No
 SENTENCE = re.compile(r"^([\s\S]*?(?:[.!?…।](?=\s)|[。！？；]))\s*")
 
 
+# The opening clause of a reply, up to a comma: spoken at once instead of waiting for
+# the whole first sentence. Long enough not to be a lone "Sir," or "先生，".
+_OPENING = re.compile(r"^([\s\S]{6,}?[，、：；]|[\s\S]{20,}?[,;:](?=\s))\s*")
+
+
+def opening(text: str) -> re.Match[str] | None:
+    return _OPENING.match(text)
+
+
+# -- is the sentence finished? (how long to wait before answering) -----------------
+
+# Words nobody stops on: hearing one last means you are still thinking.
+_TRAILING = {
+    "zh": r"(然后|还有|就是|就是说|那个|这个|一个|的话|因为|所以|如果|但是|而且|或者"
+    r"|和|跟|把|帮我|给我|我想|我要|呃|嗯)",
+    "ja": r"(えっと|ええと|あの|その|それで|それから|あと|とか|けど|ので|が|を|に|と"
+    r"|(?<!こんにち)(?<!こんばん)は)",
+    "en": r"\b(and|or|but|because|then|the|an?|to|of|for|with|my|your|if|when|is|are"
+    r"|i|um|uh)",
+    "es": r"\b(y|o|pero|porque|que|de|del|el|los|las|una?|para|con|en|mi|tu|si|cuando"
+    r"|es|eh|entonces|al|a|por)",
+}
+_CUT_OFF = re.compile(r"([,，、…—-]|\.\.\.)\s*$")
+
+
+def unfinished(text: str, code: str) -> bool:
+    """True when a sentence was probably cut mid-thought ("帮我设计一个", "and then")."""
+    text = text.strip()
+    if not text or _CUT_OFF.search(text):
+        return True
+    if re.search(r"[?？]\s*$", text):
+        return False
+    bare = re.sub(r"[\W_]+$", "", text)
+    tail = _TRAILING.get(code)
+    return not bare or bool(tail and re.search(tail + "$", bare, re.I))
+
+
 # -- wake word ---------------------------------------------------------------------
 
 # How Whisper writes "Ultron" in Chinese ("奥创" is the Marvel name) and Japanese.
@@ -216,25 +253,50 @@ _HINT = {
 }
 
 
+def fixed_reply() -> str:
+    """The one language Ultron always answers in (voice settings), or "" to follow
+    the language you spoke."""
+    if not multilingual():
+        return ""
+    from ultron import ultron_voice
+
+    return ultron_voice.settings()["reply_lang"]
+
+
 def ack(code: str | None = None) -> str:
     """What Ultron says when it heard its name and nothing after it."""
     if not multilingual():
         return _ACK["en"]
-    return _ACK.get(code or primary(), _ACK["en"])
+    return _ACK.get(fixed_reply() or code or primary(), _ACK["en"])
 
 
 def not_heard(code: str | None = None) -> str:
-    return _NOT_HEARD.get(code or primary(), _NOT_HEARD["en"])
+    return _NOT_HEARD.get(fixed_reply() or code or primary(), _NOT_HEARD["en"])
 
 
 def stt_hint(code: str | None = None) -> str:
     return _HINT.get(code or primary(), _HINT["en"])
 
 
+_LANGUAGE = {
+    "zh": "Simplified Chinese (call the user 先生)",
+    "ja": "Japanese",
+    "es": "Spanish (call the user señor)",
+    "en": "English",
+}
+
+
 def reply_rule() -> str:
     """The brain's language rule."""
     if not multilingual():
         return ""
+    if code := fixed_reply():
+        name = _LANGUAGE[code]
+        return (
+            f" Always reply in {name}, whatever language the user speaks. This overrides"
+            " every other instruction about the reply language. Keep product names as"
+            " they are."
+        )
     return (
         " Reply in the language the user spoke: Chinese gets Simplified Chinese"
         " (call the user 先生), Japanese gets Japanese, Spanish gets Spanish"

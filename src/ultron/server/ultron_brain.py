@@ -1705,7 +1705,9 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 if live and "page open in the user's" in live
                 else "desktop_elements first to see the screen"
             )
-            + "); never say it's done without a tool doing it.",
+            + "); never say it's done without a tool doing it."
+            # Last, where a small model listens most; the history is in other languages.
+            + (lang.reply_rule() if lang.fixed_reply() else ""),
         }
     )
     nudged = shown = checked = False

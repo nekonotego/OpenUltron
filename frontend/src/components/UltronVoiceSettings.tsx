@@ -11,6 +11,7 @@ type Provider = 'ultron' | 'edge' | 'custom' | 'elevenlabs' | 'sbv2';
 type Lang = 'en' | 'zh' | 'ja' | 'es' | 'ko' | 'hi';
 type VoiceSettings = {
   provider: Provider;
+  reply_lang: '' | 'zh' | 'ja' | 'en' | 'es';
   effect: number | null;
   edge: Record<Lang, string>;
   custom: { url: string; voice: string; model: string; langs: string; has_key: boolean };
@@ -72,6 +73,7 @@ export function UltronVoiceSettings() {
     setNote('Saving…');
     const body = {
       provider: v.provider,
+      reply_lang: v.reply_lang,
       effect: v.effect,
       edge: v.edge,
       custom: { url: v.custom.url, voice: v.custom.voice, model: v.custom.model, langs: v.custom.langs, api_key: keys.custom },
@@ -128,6 +130,17 @@ export function UltronVoiceSettings() {
 
   return (
     <>
+      <label>
+        Answer in (回答语言)
+        <select value={v.reply_lang} onChange={(e) => set({ reply_lang: e.target.value as VoiceSettings['reply_lang'] })}>
+          <option value="">The language I speak (跟着我说的语言)</option>
+          <option value="ja">Always 日本語</option>
+          <option value="zh">Always 中文</option>
+          <option value="en">Always English</option>
+          <option value="es">Always Español</option>
+        </select>
+      </label>
+
       <label>
         PC voice
         <select value={v.provider} onChange={(e) => set({ provider: e.target.value as Provider })}>

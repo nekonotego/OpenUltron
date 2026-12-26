@@ -63,6 +63,7 @@ EDGE_DEFAULTS = {
     "hi": "hi-IN-SwaraNeural",
 }
 LANGS = tuple(EDGE_DEFAULTS)
+REPLY_LANGS = ("", "zh", "ja", "en", "es")
 PROVIDERS = ("ultron", "edge", "custom", "elevenlabs", "sbv2")
 _ES_WORDS = set(
     "el la los las que de y en un una es por para con no se lo como pero muy está "
@@ -102,6 +103,7 @@ def _file():
 def _defaults() -> dict[str, Any]:
     return {
         "provider": "ultron",
+        "reply_lang": "",  # "" = the language you spoke; "ja" = always Japanese, ...
         "effect": None,  # None: the Ultron voice gets the effect, the others are clean
         "edge": {lang: "" for lang in LANGS},  # "" = auto (EDGE_DEFAULTS)
         # langs: "ja" or "ja,zh" = this voice speaks only those; the rest use Edge
@@ -123,6 +125,8 @@ def settings() -> dict[str, Any]:
         saved = {}
     if saved.get("provider") in PROVIDERS:
         out["provider"] = saved["provider"]
+    if saved.get("reply_lang") in REPLY_LANGS:
+        out["reply_lang"] = saved["reply_lang"]
     eff = saved.get("effect")
     if isinstance(eff, (int, float)) and not isinstance(eff, bool):
         out["effect"] = max(0.0, min(2.0, float(eff)))
@@ -158,8 +162,11 @@ def save_settings(new: dict[str, Any]) -> dict[str, Any]:
     old = settings()
     merged = {
         "provider": new.get("provider", old["provider"]),
+        "reply_lang": new.get("reply_lang", old["reply_lang"]),
         "effect": new.get("effect", old["effect"]),
     }
+    if merged["reply_lang"] not in REPLY_LANGS:
+        raise ValueError("unknown reply language")
     if merged["provider"] not in PROVIDERS:
         raise ValueError("unknown voice provider")
     for group in ("edge", "custom", "elevenlabs", "sbv2"):

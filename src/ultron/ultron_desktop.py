@@ -50,6 +50,8 @@ HUD_PORT = 5173  # ensure_services moves API/HUD to free ports if other apps hol
 HUD = "http://localhost:5173/ultron"  # vite binds IPv6 localhost; 127.0.0.1 gives a network error
 SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
+PAUSE_CHECK = 8  # quiet chunks (0.64 s) before asking "is that sentence finished?"
+UNFINISHED_PAUSE_S = 1.8  # how long to wait when it isn't
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -869,6 +871,7 @@ class Brain:
         ]
         gen = self.mouth.gen
         full = pending = ""
+        spoke = False  # the first clause goes out at its comma, the rest by sentence
         try:
             with httpx.stream(
                 "POST",
@@ -885,7 +888,10 @@ class Brain:
                         turn.mark("first_text")
                     full += delta
                     pending += delta
-                    while m := lang.SENTENCE.match(pending):
+                    while m := lang.SENTENCE.match(pending) or (
+                        None if spoke else lang.opening(pending)
+                    ):
+                        spoke = True
                         if turn is not None:
                             turn.mark("first_sentence")
                         self.mouth.say(_persona(m.group(1)))
@@ -990,6 +996,10 @@ class BufferedMic:
             raise self.error or RuntimeError("microphone stopped")
         data, self.last_captured = item
         return data, False
+
+    def waiting(self) -> int:
+        """Chunks already captured but not read yet."""
+        return self.q.qsize()
 
     def close(self) -> None:
         """Stop reading before the stream is closed under it."""
@@ -1263,17 +1273,33 @@ class Ears:
                     else "idle"
                 )
 
-    def _record(self, stream, frames, noise, limit_s: float = 20):
-        """Keep reading until a pause; None if nobody spoke within 5 s."""
+    def _record(self, stream, frames, noise, limit_s: float = 20, finished=None):
+        """Keep reading until a pause; None if nobody spoke within 5 s.
+
+        ``finished(audio)`` is asked once per short pause whether the sentence sounds
+        complete. Yes: stop there, unless you went on talking while it was checking.
+        No ("帮我设计一个..."): wait longer than usual instead of cutting you in two."""
         s = self.app.s
         start = last_voice = time.time()
         voiced = bool(frames)
+        still, pause, done = 0, s["pause_s"], False
         while time.time() - start < limit_s:
             chunk = self._read(stream)
             frames.append(chunk)
-            if float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) > max(
-                noise * 2.5, 400
-            ):
+            level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+            # A lower bar than "voiced": soft last syllables are still you talking.
+            still = still + 1 if level <= max(noise * 1.8, 250) else 0
+            if not still:
+                pause, done = s["pause_s"], False
+            if done and not stream.waiting():
+                break
+            if finished is not None and voiced and still == PAUSE_CHECK:
+                done = finished(np.concatenate(frames).astype(np.float32) / 32768.0)
+                if done and not stream.waiting():
+                    break
+                if not done:
+                    pause = max(pause, UNFINISHED_PAUSE_S)
+            if level > max(noise * 2.5, 400):
                 last_voice, voiced = time.time(), True
                 # when that sound was captured (the mic queue can lag behind)
                 captured = getattr(stream, "last_captured", None)  # monotonic clock
@@ -1282,11 +1308,23 @@ class Ears:
                     if captured
                     else last_voice
                 )
-            if voiced and time.time() - last_voice > s["pause_s"]:
+            if (
+                voiced
+                and not done
+                and time.time() - last_voice > pause
+                and not stream.waiting()  # a slow check: hear what came meanwhile
+            ):
                 break
             if not voiced and time.time() - start > 5:
                 return None
         return np.concatenate(frames).astype(np.float32) / 32768.0
+
+    @staticmethod
+    def _voiced(audio: np.ndarray, noise: float) -> bool:
+        """Any 80 ms above the "still talking" bar of _record."""
+        n = len(audio) // CHUNK
+        level = np.sqrt((audio[: n * CHUNK].reshape(n, CHUNK) ** 2).mean(axis=1))
+        return bool((level * 32768 > max(noise * 1.8, 250)).any())
 
     def _dictate(self, stream, stt, chunk, pre, noise: float) -> float:
         """Dictation on: type what you say where your cursor is; no answers."""
@@ -1335,7 +1373,18 @@ class Ears:
         talk: bool = False,
     ) -> None:
         started = time.time() - len(frames) * CHUNK / SR
-        audio = self._record(stream, frames, noise)
+        early: dict = {}
+
+        def finished(clip: np.ndarray) -> bool:
+            early["samples"] = len(clip)
+            early["heard"] = h = transcribe(stt, clip, _stt_model())
+            said = _WAKE_PREFIX.sub("", h.text).strip()
+            return h.confident and not lang.unfinished(said, h.lang)
+
+        # Only with speech-to-text on the GPU (~0.4 s): on a CPU a wasted check is slow.
+        audio = self._record(
+            stream, frames, noise, finished=finished if self.burst_stt else None
+        )
         if audio is None:
             self.app.set_state("idle")
             if wake_word:
@@ -1343,7 +1392,12 @@ class Ears:
                 self.app.conversing = True
             return
         self.app.set_state("thinking")
-        heard = transcribe(stt, audio, _stt_model())
+        # Nothing but silence since the check: its text still stands.
+        tail = audio[early.get("samples", 0) :]
+        if early and not self._voiced(tail, noise):
+            heard = early["heard"]
+        else:
+            heard = transcribe(stt, audio, _stt_model())
         text = _WAKE_PREFIX.sub("", heard.text).strip()
         log.info(
             "Heard [%s %.0f%%, logprob %.2f]: %s",
@@ -1386,9 +1440,8 @@ class Ears:
             self.app.mouth.stop()
             self.app.conversing = False
             return
-        self.app.mouth.lang_hint = (
-            heard.lang
-        )  # short Latin replies follow your language
+        # short Latin replies follow the reply language, or yours
+        self.app.mouth.lang_hint = lang.fixed_reply() or heard.lang
         if not heard.confident:
             if talk and len(_plain(text)) < 3:
                 log.info("Not sure what was said (a short sound); ignored in talk mode")
