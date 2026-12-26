@@ -605,6 +605,7 @@ class Mouth:
         self.ready: queue.Queue[tuple[int, str, object]] = queue.Queue()
         self.gen = 0
         self.busy = False
+        self.turn: Turn | None = None  # timing of the spoken turn being answered
         self.last_spoke = 0.0
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
         self._sapi = None
@@ -704,6 +705,10 @@ class Mouth:
                                 self.aec.play(*audio)
                             except Exception:  # speak anyway
                                 log.warning("Echo reference failed", exc_info=True)
+                            turn, self.turn = self.turn, None
+                            if turn is not None:
+                                turn.mark("speaking")
+                                log.info(turn.report())
                             sd.play(*audio)
                             sd.wait()
                     else:
@@ -713,6 +718,34 @@ class Mouth:
             finally:
                 self.busy = False
                 self.last_spoke = time.time()
+
+
+class Turn:
+    """When each step of one spoken turn finished, for one "Latency" log line.
+
+    Measures what makes Ultron feel slow (you stop talking -> its voice starts):
+    the pause it waits for, speech-to-text, the brain's first words and first whole
+    sentence, and making the voice."""
+
+    def __init__(self, spoke: float, heard: float):
+        self.t = {"spoke": spoke, "heard": heard}
+
+    def mark(self, step: str) -> None:
+        self.t.setdefault(step, time.time())
+
+    def report(self) -> str:
+        t, out, prev = self.t, [], self.t["spoke"]
+        for step, label in (
+            ("heard", "pause+speech-to-text"),
+            ("first_text", "brain first words"),
+            ("first_sentence", "first sentence"),
+            ("speaking", "voice"),
+        ):
+            if step in t:
+                out.append(f"{label} {t[step] - prev:.2f}")
+                prev = t[step]
+        total = t.get("speaking", prev) - t["spoke"]
+        return f"Latency {total:.2f} s (" + ", ".join(out) + ")"
 
 
 # -- brain --------------------------------------------------------------------------------
@@ -815,12 +848,17 @@ class Brain:
                 json={"conversation_id": "desktop", "messages": messages},
             ) as r:
                 r.raise_for_status()
+                turn = self.mouth.turn
                 for delta in r.iter_text():
                     if gen != self.mouth.gen:  # interrupted
                         break
+                    if turn is not None and delta:
+                        turn.mark("first_text")
                     full += delta
                     pending += delta
                     while m := lang.SENTENCE.match(pending):
+                        if turn is not None:
+                            turn.mark("first_sentence")
                         self.mouth.say(_persona(m.group(1)))
                         pending = pending[m.end() :]
         except Exception as exc:
@@ -1201,6 +1239,11 @@ class Ears:
                 noise * 2.5, 400
             ):
                 last_voice, voiced = time.time(), True
+                # when that sound was captured (the mic queue can lag behind)
+                captured = getattr(stream, "last_captured", None)  # monotonic clock
+                self.last_voice_at = (
+                    last_voice - (time.monotonic() - captured) if captured else last_voice
+                )
             if voiced and time.time() - last_voice > s["pause_s"]:
                 break
             if not voiced and time.time() - start > 5:
@@ -1327,6 +1370,7 @@ class Ears:
                 self.app.set_state("idle")
                 return
         self.app.conversing = True
+        self.app.mouth.turn = Turn(getattr(self, "last_voice_at", time.time()), time.time())
         threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
 
 
