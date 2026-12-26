@@ -720,6 +720,35 @@ class Mouth:
                 self.last_spoke = time.time()
 
 
+class PreRoll:
+    """The audio just before speech crossed the loudness bar.
+
+    A quiet mic keeps the first syllable or two under the bar (bursts peak near it,
+    500-750), so the trigger fires on a later, louder syllable. 1 s back reaches the
+    first ~4 characters; Whisper's own VAD trims the silence. Ultron's own voice is
+    left out: right after it stops only what came after it is kept, and while it talks
+    only the last 0.4 s, as before."""
+
+    SECONDS = 1.0
+    WHILE_SPEAKING = 5  # chunks
+
+    def __init__(self) -> None:
+        self.items: collections.deque = collections.deque(
+            maxlen=round(self.SECONDS * SR / CHUNK)
+        )
+
+    def append(self, chunk: np.ndarray, at: float | None = None) -> None:
+        self.items.append((time.time() if at is None else at, chunk))
+
+    def clear(self) -> None:
+        self.items.clear()
+
+    def frames(self, mouth) -> list[np.ndarray]:
+        if mouth.speaking:
+            return [c for _, c in list(self.items)[-self.WHILE_SPEAKING :]]
+        return [c for t, c in self.items if t > mouth.last_spoke]
+
+
 class Turn:
     """When each step of one spoken turn finished, for one "Latency" log line.
 
@@ -1106,9 +1135,7 @@ class Ears:
         s = self.app.s
         mouth = self.app.mouth
         noise = 300.0
-        # The 0.4 s before the trigger: the soft start of "Ul-tron" is under the
-        # loudness bar, and Whisper hears nothing without it.
-        pre: collections.deque = collections.deque(maxlen=5)
+        pre = PreRoll()  # the soft start of what you say is under the loudness bar
         recent: collections.deque = collections.deque(maxlen=25)  # 2 s, for voice ID
         while not self.restart.is_set():
             chunk = self._read(stream)
@@ -1160,7 +1187,7 @@ class Ears:
                 self._hear(
                     stream,
                     stt,
-                    [*pre, chunk],
+                    [*pre.frames(self.app.mouth), chunk],
                     noise,
                     wake_word=False,
                     # Always-on: people in the room talk to each other, so it must
@@ -1172,7 +1199,12 @@ class Ears:
             elif follow and loud:
                 self.app.set_state("hearing")
                 self._hear(
-                    stream, stt, [*pre, chunk], noise, wake_word=False, follow=True
+                    stream,
+                    stt,
+                    [*pre.frames(self.app.mouth), chunk],
+                    noise,
+                    wake_word=False,
+                    follow=True,
                 )
                 pre.clear()
             elif loud:
@@ -1185,7 +1217,8 @@ class Ears:
                     lv = float(np.sqrt(np.mean(c.astype(np.float32) ** 2)))
                     peak = max(peak, lv)
                     quiet = quiet + 1 if lv < max(noise * 1.8, 250) else 0
-                audio = np.concatenate([*pre, *frames]).astype(np.float32) / 32768.0
+                frames = [*pre.frames(mouth), *frames]
+                audio = np.concatenate(frames).astype(np.float32) / 32768.0
                 audio = np.concatenate(
                     [audio, np.zeros(SR // 4, np.float32)]
                 )  # Whisper mishears clipped endings
@@ -1195,7 +1228,6 @@ class Ears:
                     peak,
                     noise,
                 )
-                frames = [*pre, *frames]
                 pre.clear()
                 heard = self.burst_text(wake, audio)
                 if s.get("save_samples"):
@@ -1217,7 +1249,11 @@ class Ears:
                     self.app.set_state("hearing")
                     self._hear(stream, stt, frames, noise, wake_word=False)
             else:
-                pre.append(chunk)
+                captured = getattr(stream, "last_captured", None)  # monotonic
+                pre.append(
+                    chunk,
+                    time.time() - (time.monotonic() - captured) if captured else None,
+                )
                 noise = noise * 0.98 + level * 0.02 if not mouth.speaking else noise
                 self.app.set_state(
                     "speaking"
@@ -1242,7 +1278,9 @@ class Ears:
                 # when that sound was captured (the mic queue can lag behind)
                 captured = getattr(stream, "last_captured", None)  # monotonic clock
                 self.last_voice_at = (
-                    last_voice - (time.monotonic() - captured) if captured else last_voice
+                    last_voice - (time.monotonic() - captured)
+                    if captured
+                    else last_voice
                 )
             if voiced and time.time() - last_voice > s["pause_s"]:
                 break
@@ -1260,7 +1298,9 @@ class Ears:
                 self.app.toggle_dictation()
             return noise * 0.98 + level * 0.02
         self.app.set_state("hearing")
-        audio = self._record(stream, [*pre, chunk], noise, limit_s=30)
+        audio = self._record(
+            stream, [*pre.frames(self.app.mouth), chunk], noise, limit_s=30
+        )
         pre.clear()
         if audio is None:
             return noise
@@ -1370,7 +1410,9 @@ class Ears:
                 self.app.set_state("idle")
                 return
         self.app.conversing = True
-        self.app.mouth.turn = Turn(getattr(self, "last_voice_at", time.time()), time.time())
+        self.app.mouth.turn = Turn(
+            getattr(self, "last_voice_at", time.time()), time.time()
+        )
         threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
 
 

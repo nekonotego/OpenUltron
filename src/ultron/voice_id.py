@@ -212,11 +212,25 @@ def _speech_seconds(audio: np.ndarray) -> float:
     return float((rms > 0.15 * rms.max()).sum() * 0.02) if rms.max() > 0 else 0.0
 
 
+def _voiced_span(audio: np.ndarray) -> np.ndarray:
+    """The clip from its first to its last voiced frame (same 15% rule, 0.1 s margin).
+    The mic keeps up to 1 s from before you spoke; averaged into the voiceprint that
+    silence would lower the owner's score."""
+    frames = audio[: len(audio) // 320 * 320].reshape(-1, 320)
+    if not len(frames):
+        return audio
+    rms = np.sqrt((frames.astype(np.float64) ** 2).mean(axis=1))
+    on = np.flatnonzero(rms > 0.15 * rms.max()) if rms.max() > 0 else []
+    if not len(on):
+        return audio
+    return audio[max(0, (on[0] - 5) * 320) : (on[-1] + 6) * 320]
+
+
 def score(audio: np.ndarray) -> float | None:
     """Similarity to the owner (about -1..1), or None when it can't be judged."""
     if not active() or _speech_seconds(audio) < MIN_SECONDS:
         return None
-    e = embed(audio)
+    e = embed(_voiced_span(audio))
     s = float(e @ _owner())
     live = _live()
     if live is not None:
