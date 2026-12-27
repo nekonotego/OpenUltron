@@ -1785,11 +1785,12 @@ class Widget:
         img = activity_bar.render(state, a["text"], a["step"], secs, turn, self.pill_k)
         self.bar_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.bar_label.configure(image=self.bar_img)
-        (w, h), (x, y) = img.size, self._bar_place(*img.size)
-        self.bar.geometry(f"{w}x{h}+{x}+{y}")
         if not shown:
             self.bar.deiconify()
+        # Before the move: setting it afterwards made Tk forget the new place.
         self.bar.attributes("-topmost", True)
+        (w, h), (x, y) = img.size, self._bar_place(*img.size)
+        self.bar.geometry(f"{w}x{h}+{x}+{y}")
 
     def _bar_place(self, w: int, h: int) -> tuple[int, int]:
         """Beside the orb, on the side with room; above the clock when it's hidden."""
