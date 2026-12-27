@@ -32,6 +32,15 @@ CASES = [
     ("算了，帮我打开记事本", "replace"),
     ("不查了，打开 YouTube 放音乐", "replace"),
     ("Forget that, open the calculator instead", "replace"),
+    # never used while tuning the words above
+    ("还要多久？", "ask"),
+    ("BIWIN 是哪国的牌子？", "ask"),
+    ("¿Cuántas has encontrado?", "ask"),
+    ("把运费也算进去", "add"),
+    ("二手的不要", "add"),
+    ("ついでに 32GB のも見て", "add"),
+    ("帮我把 Word 打开", "replace"),
+    ("メモ帳を開いて", "replace"),
 ]
 b._run_tool_raw = lambda *a, **k: "ok"
 b.log_action = lambda *a: None

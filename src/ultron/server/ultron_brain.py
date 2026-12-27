@@ -1774,7 +1774,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     task = tasks.running(_TURN["n"])
     if task and not _confirm_pending():
         said = str(messages[-1].get("content") or "") if messages else ""
-        own = _STOP.match(said) or _is_mode_command(said)
+        own = _STOP.match(said) or _is_mode_command(said) or lang.DROP_IT.match(said)
         if not own and (yield from _aside(task, conv, messages, said)):
             return
     before = _TURN["n"]
@@ -1842,7 +1842,11 @@ def _aside(task: tasks.Task, conv: str, messages: list[dict[str, Any]], said: st
             "question or small talk: just answer it, in one or two spoken sentences; if it "
             "is about the job, say what you have found or done so far, only from the steps "
             "above. Anything that asks for something to be done in a window, or changes, "
-            "corrects or adds to the job: call change_job and write nothing.",
+            "corrects or adds to the job: call change_job and write nothing. You can't open, "
+            "play, click or look up anything for the job yourself here, so never say you "
+            "did. Examples: \u201cwhich is cheapest?\u201d: answer. \u201calso check the big "
+            "one\u201d, \u201conly new ones\u201d: change_job add. \u201copen the "
+            "calculator\u201d, \u201cplay some music on YouTube\u201d: change_job replace.",
         },
         {"role": "user", "content": said},
     ]

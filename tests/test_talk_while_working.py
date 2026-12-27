@@ -171,10 +171,26 @@ def test_a_change_announced_first_still_counts(ai, job):
 
 def test_a_call_written_as_text_is_not_spoken(ai, job):
     """Small local models do that."""
-    text = '<tool_call>{"name": "change_job", "arguments": {"how": "add"}}</tool_call>'
+    text = "<tool_call><function=change_job><parameter=how>add</parameter></function>"
     ai.aside = (text, None)
     assert say("only the red ones") == lang.added("only the red ones")
     job()
+
+
+@pytest.mark.parametrize("said", ["算了，打开记事本", "Never mind, open Notepad"])
+def test_never_mind_needs_no_ai(ai, job, said):
+    ai.gate.set()
+    assert say(said) == "All five are done." and not ai.asked
+    assert job() == ""
+
+
+def test_never_mind_is_not_read_into_other_words():
+    for said in (
+        "不用了解得太细",
+        "换一个便宜的店看看？",
+        "forgetting that, is it new?",
+    ):
+        assert not lang.DROP_IT.match(said), said
 
 
 def test_stop_still_stops_at_once(ai, job):

@@ -290,6 +290,18 @@ _ADDED = {
 }
 
 
+# "Never mind, ...": what is running is over, whatever comes after. No AI needed.
+DROP_IT = re.compile(
+    r"^\W*((算了|不用了|[别別](查|找|弄|做|搞|看)了|不(查|找|弄|做|搞|看|要)了|先[别別](查|找|弄|做|管)了?)"
+    r"(?=$|\W|[我你帮幫给給打换換改先直吧]))"
+    r"|^\W*(换一?个任务"
+    r"|もういい|やっぱり(いい|やめ)|それはいいから|代わりに"
+    r"|(ultron\W+)?(forget|never ?mind|drop|leave|scrap) (it|that|this)\b|never ?mind\b"
+    r"|olv[ií]da(lo|te)|d[eé]ja(lo)?\b|mejor (abre|busca|pon))",
+    re.I,
+)
+
+
 def added(said: str) -> str:
     """Something for the job that is already going on."""
     return _ADDED[fixed_reply() or text_language(said)]
