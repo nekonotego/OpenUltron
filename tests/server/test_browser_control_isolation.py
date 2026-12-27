@@ -193,6 +193,13 @@ def test_ultron_brain_default_wiring_includes_optional_modules(monkeypatch) -> N
         NAMES={"desktop_click"},
     )
     fake_desktop_control(monkeypatch, fake_desktop)
+    table = SimpleNamespace(
+        __name__="ultron.server.table_control", TOOLS=[], NAMES=set()
+    )
+    monkeypatch.setitem(sys.modules, table.__name__, table)
+    import ultron.server
+
+    monkeypatch.setattr(ultron.server, "table_control", table, raising=False)
 
     module_names = {m.__name__ for m in ultron_brain._modules()}
     assert "ultron.server.desktop_control" in module_names
