@@ -1,0 +1,24 @@
+# How well free local models do what the code leaves to the AI. A measurement, not a gate.
+name: local-ai
+on:
+  push:
+    branches: [zh-voice]
+    paths: [tests/live/**, .github/workflows/local-ai.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3.5:2b", "qwen3.5:4b"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: curl -fsSL https://ollama.com/install.sh | sh
+      - run: ollama pull ${{ matrix.model }}
+      - run: uv sync --extra desktop
+      - run: uv run --no-sync python tests/live/talk_while_working.py ${{ matrix.model }}

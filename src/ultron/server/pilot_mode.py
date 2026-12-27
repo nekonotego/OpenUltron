@@ -347,7 +347,7 @@ def _label(cmd: str, a: dict[str, Any]) -> str:
 
 def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915  -> Iterator[str]
     """Do the request, yielding what Ultron says. Ends on done, Esc twice or a nudge."""
-    from ultron.server import desktop_control, ultron_brain
+    from ultron.server import desktop_control, tasks, ultron_brain
 
     run_tool = run_tool or ultron_brain._run_tool
     if not _RUN.acquire(timeout=SWITCH_S):
@@ -406,6 +406,8 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                 return
             opened = _opened_name(first[1]) if ok else ""
         for _ in range(ROUNDS):
+            if tasks.NOW and (more := tasks.NOW.news()):
+                said += "\n" + more
             _status("looking")
             _cursor(state="thinking", verb="", label="looking", typed="")
             screen, opened = _screen(conv, run_tool, opened), ""
@@ -440,6 +442,9 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                     # claimed right after acting: fine if the screen shows its numbers,
                     # else look again with the model before believing it
                     if acted and not _seen(a["text"], _screen(conv, run_tool)):
+                        break
+                    if tasks.NOW and (more := tasks.NOW.news(ending=True)):
+                        said += "\n" + more  # added while it was finishing
                         break
                     yield finish(a["text"], "done")
                     return

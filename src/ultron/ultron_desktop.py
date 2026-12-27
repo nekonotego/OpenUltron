@@ -799,6 +799,24 @@ def _persona(text: str) -> str:
     return text
 
 
+HANDS = ("desktop_", "browser_", "open_app", "open_website", "close_app")
+
+
+def split_frames(raw: str) -> tuple[str, list[str], str]:
+    """(text, names of the tools that started, an unfinished status frame)."""
+    text, tools = "", []
+    while "\x1e" in raw:
+        before, _, rest = raw.partition("\x1e")
+        text += before
+        frame, newline, raw = rest.partition("\n")
+        if not newline:
+            return text, tools, "\x1e" + rest
+        event = json.loads(frame)
+        if event.get("type") == "tool" and event.get("phase") == "start":
+            tools.append(event.get("name", ""))
+    return text + raw, tools, ""
+
+
 class Brain:
     SYSTEM = (
         "You are Ultron, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
@@ -886,18 +904,28 @@ class Brain:
         gen = self.mouth.gen
         full = pending = ""
         spoke = False  # the first clause goes out at its comma, the rest by sentence
+        acting = False  # its hands are on the PC: that goes on when you talk over it
+        frames = ""
         try:
             with httpx.stream(
                 "POST",
                 f"{API}/v1/ultron/reply/stream",
                 timeout=180,
-                json={"conversation_id": "desktop", "messages": messages},
+                json={
+                    "conversation_id": "desktop",
+                    "messages": messages,
+                    "events": True,
+                },
             ) as r:
                 r.raise_for_status()
                 turn = self.mouth.turn
-                for delta in r.iter_text():
-                    if gen != self.mouth.gen:  # interrupted
-                        break
+                for raw in r.iter_text():
+                    delta, tools, frames = split_frames(frames + raw)
+                    acting = acting or any(t.startswith(HANDS) for t in tools)
+                    if gen != self.mouth.gen:  # you talked over it
+                        if not acting:
+                            break
+                        gen, pending = self.mouth.gen, ""  # what comes next is new
                     if turn is not None and delta:
                         turn.mark("first_text")
                     full += delta
@@ -1190,8 +1218,12 @@ class Ears:
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
             follow = (
                 not mouth.speaking
-                and time.time() - mouth.last_spoke < s["follow_up_s"]
                 and self.app.conversing
+                and (
+                    time.time() - mouth.last_spoke < s["follow_up_s"]
+                    # a job is on: ask about it, or add to it, without the name
+                    or self.app.activity.get("state") == "working"
+                )
             )
             # Found live: with the window open the user just talked, never said
             # "Ultron", and got nothing back. With the window open and on screen,

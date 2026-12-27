@@ -282,6 +282,19 @@ def stopped(said: str) -> str:
     return _STOPPED[fixed_reply() or text_language(said)]
 
 
+_ADDED = {
+    "zh": "好，加进去了，继续做。",
+    "ja": "承知しました。それも含めて続けます。",
+    "es": "De acuerdo, lo añado y sigo.",
+    "en": "Got it, I'll add that and carry on.",
+}
+
+
+def added(said: str) -> str:
+    """Something for the job that is already going on."""
+    return _ADDED[fixed_reply() or text_language(said)]
+
+
 _BUSY = {
     "zh": "先生，您正在用电脑，我没有打断，这一步还没做。需要时请再说一次。",
     "ja": "PCをお使い中でしたので、まだ実行していません。必要でしたら、もう一度お願いします。",
