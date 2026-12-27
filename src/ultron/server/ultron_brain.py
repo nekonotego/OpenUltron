@@ -1766,8 +1766,9 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
                 + f"That is the page open in the user's {app} now. To click an item, call "
                 f"desktop_click with its number as id and app '{app}'. The numbers are only ids "
                 "(#1 is often the site's logo): 'the first result/video' is the first one under "
-                "the matching heading. If what the user means isn't in this list (an icon, a "
-                "picture), call desktop_point to find it by sight before saying it isn't there. "
+                "the matching heading. If what the user means isn't in this list, call "
+                "desktop_elements with look true, or for an icon without words desktop_point, "
+                "before saying it isn't there. "
                 "If that opens a new page "
                 "and the task needs more, call desktop_elements again and keep going. "
                 + (
@@ -2203,7 +2204,7 @@ def _reply_events(conv: str, messages: list[dict[str, Any]]):
                 # A dialog over the page or a dead page: more clicks only do damage.
                 result = (
                     "Stopped: your last two clicks changed nothing on the page. If what the "
-                    "user wants can be seen, try desktop_point once to find it by sight; "
+                    "user wants can be seen, call desktop_elements once with look true; "
                     "otherwise tell the user plainly what you tried and that it didn't work."
                 )
             elif (

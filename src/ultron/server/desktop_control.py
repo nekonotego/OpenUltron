@@ -17,6 +17,7 @@ import contextlib
 import ctypes
 import ctypes.wintypes as w
 import functools
+import logging
 import math
 import re
 import time
@@ -46,7 +47,12 @@ TOOLS = [
                     "app": {
                         "type": "string",
                         "description": "App name, e.g. Edge, File Explorer, Settings, Notepad; empty = the active window",
-                    }
+                    },
+                    "look": {
+                        "type": "boolean",
+                        "description": "Also read words that are only drawn (cells, pictures, a game). "
+                        "Listed as Drawn; clickable by number too.",
+                    },
                 },
             },
         },
@@ -101,9 +107,9 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "desktop_point",
-            "description": "Last resort, by sight: when what you need isn't in desktop_elements (an icon "
-            "without a name, a picture, something only visible) or clicks there do nothing, describe "
-            "it and Ultron looks at the window and clicks it.",
+            "description": "Last resort: an icon or picture without any words, that desktop_elements doesn't "
+            "list even with look. Describe it; a picture of the window goes to the AI, which "
+            "finds it, and Ultron clicks it.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -256,6 +262,7 @@ _VK = {
 }
 _VK.update({f"f{i}": 0x6F + i for i in range(1, 13)})
 
+logger = logging.getLogger(__name__)
 _user32 = ctypes.windll.user32
 _kernel32 = ctypes.windll.kernel32
 
@@ -765,7 +772,7 @@ def _numbered(win: Any, n: Any) -> tuple[_El | None, str]:
     now = next(
         (
             e
-            for e in _snapshot(win, fresh=True)
+            for e in (_drawn(win) if was.type == _DRAWN else _snapshot(win, fresh=True))
             if (e.name, e.type) == (was.name, was.type)
             and abs(e.x - was.x) <= 12
             and abs(e.y - was.y) <= 12
@@ -1219,6 +1226,76 @@ _POINT_SHARP = (
 )
 
 
+def _picture(win: Any, behind: bool) -> tuple[Any, tuple[int, int, int, int]] | None:
+    """The window as it looks now (never written to disk), and its place on screen."""
+    r = win.BoundingRectangle
+    if behind:  # the window draws itself, whatever covers it
+        from ultron.server.assistant_tools import _print_window
+
+        img, _why = _print_window(win.NativeWindowHandle, win.Name)
+        return img and (img, (r.left, r.top, r.right, r.bottom))
+    from PIL import ImageGrab
+
+    sw, sh = _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1)
+    box = (max(r.left, 0), max(r.top, 0), min(r.right, sw), min(r.bottom, sh))
+    focus(win.NativeWindowHandle)  # another app may cover it on the screen
+    CURSOR["hidden"] = True  # Pilot's cursor must not be in the picture
+    time.sleep(0.3)
+    try:
+        return ImageGrab.grab(bbox=box).convert("RGB"), box
+    finally:
+        CURSOR["hidden"] = False
+
+
+_DRAWN = "Drawn"  # words Ultron read itself: a cell, a picture, a game's menu
+
+
+def _drawn(win: Any) -> list[_El]:
+    """What is written in the window but unknown to Windows, read on this PC."""
+    from ultron.server import eyes
+
+    got = _picture(win, win.NativeWindowHandle != _front())
+    if not got:
+        return []
+    from PIL import ImageDraw
+
+    img, (x, y, _, _) = got
+    # What Windows has a name for needs no reading: painted over, so it costs no time.
+    known, draw = [], ImageDraw.Draw(img)
+    for e in _snapshot(win, fresh=True):
+        known.append((e.name.lower(), e))
+        if e.name and e.h <= 60 and e.type not in _TEXT_BOXES:
+            left, top = e.x - e.w // 2 - x, e.y - e.h // 2 - y
+            draw.rectangle((left, top, left + e.w, top + e.h), fill="gray")
+    out = []
+    try:
+        words = eyes.look(win.NativeWindowHandle, img)
+    except ImportError:  # an update without running Setup again
+        logger.warning("Ultron's eyes aren't installed: run Setup Ultron.cmd once")
+        return []
+    for k in words:
+        cx, cy = x + k.x + k.w // 2, y + k.y + k.h // 2
+        if not any(
+            k.text.lower() in name
+            and abs(e.x - cx) <= e.w // 2 + 4
+            and abs(e.y - cy) <= e.h // 2 + 4
+            for name, e in known
+        ):
+            out.append(_El(k.text[:80], _DRAWN, cx, cy, False, k.w, k.h))
+    return out
+
+
+def _find_drawn(win: Any, name: str) -> _El | None:
+    """The drawn words closest to *name*: the same, else the shortest that hold it."""
+
+    def bare(text: str) -> str:
+        return re.sub(r"\W+", "", text).lower()
+
+    want = bare(name)
+    hits = [e for e in _drawn(win) if want and want in bare(e.name)]
+    return min(hits, key=lambda e: len(bare(e.name)), default=None)
+
+
 def _locate(win: Any, target: str, behind: bool = False) -> tuple | None:
     """Screen point of a described target, by sight, with the words on it when the AI you
     chose found it outside Windows' own list. Free vision models can't place
@@ -1228,33 +1305,17 @@ def _locate(win: Any, target: str, behind: bool = False) -> tuple | None:
     import base64
     import io
 
-    from PIL import ImageDraw, ImageFont, ImageGrab
+    from PIL import ImageDraw, ImageFont
 
     from ultron.server import vision_mode
 
-    r = win.BoundingRectangle
-    sw, sh = _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1)
-    box = (max(r.left, 0), max(r.top, 0), min(r.right, sw), min(r.bottom, sh))
     marks = [
         e for e in _snapshot(win, fresh=True, unnamed=True) if e.type != "Heading"
     ][:150]
-    if behind:  # the window draws itself, whatever covers it
-        from ultron.server.assistant_tools import _print_window
-
-        img, _why = _print_window(win.NativeWindowHandle, win.Name)
-        if img is None:
-            return None
-        box = (r.left, r.top, r.right, r.bottom)
-    else:
-        focus(
-            win.NativeWindowHandle
-        )  # the picture is of the screen: another app may cover it
-        CURSOR["hidden"] = True  # Pilot's cursor must not be in the picture
-        time.sleep(0.3)
-        try:
-            img = ImageGrab.grab(bbox=box).convert("RGB")
-        finally:
-            CURSOR["hidden"] = False
+    got = _picture(win, behind)
+    if not got:
+        return None
+    img, box = got
     draw, font = ImageDraw.Draw(img), ImageFont.load_default(size=15)
     for n, e in enumerate(marks, 1):
         # in the control's top-left corner: a tag on its centre hid small icons (the
@@ -1468,7 +1529,11 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             _unhide(win)
 
         if name == "desktop_elements":
-            shown = _SHOWN[win.NativeWindowHandle] = _elements(win)
+            shown = _elements(win)
+            # Little that Windows can name: a sheet, a drawing, a game. Read it.
+            if args.get("look") or (len(shown) < 12 and not args.get("peek")):
+                shown += _drawn(win)[:150]
+            _SHOWN[win.NativeWindowHandle] = shown
             items = [f"#{i} {e.type} {e.name[:60]}" for i, e in enumerate(shown, 1)]
             page = {"window": win.Name, "elements": items}
             if texts := _texts(win):
@@ -1486,12 +1551,16 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 ctrl = _find(win, target) if target else None
                 if ctrl is None and target and _bring_into_view(win, target):
                     ctrl = _find(win, target)
+                if ctrl is None and target:
+                    ctrl = _find_drawn(win, target)
             if ctrl is None:
                 return (
-                    f"I couldn't find “{target}” in {win.Name}. Try desktop_elements to see "
-                    "what's there, or desktop_point to find it by sight."
+                    f"I couldn't find “{target}” in {win.Name}. Try desktop_elements with "
+                    "look true to read what's drawn there; desktop_point only for an icon "
+                    "without words."
                 )
             payload = {
+                "seen": ctrl.type == _DRAWN,
                 "name": ctrl.name,
                 **_hold(win, args),
                 "double": bool(args.get("double")),
@@ -1663,7 +1732,8 @@ def execute(action: str, args: dict[str, Any]) -> str:
             if args.get("at"):  # just checked: the very item asked for, not a namesake
                 ctrl = _El(args["name"], "", *args["at"], False)
             else:  # after a "yes": find it again, it may have moved
-                ctrl = _find(win, args["name"])
+                again = _find_drawn if args.get("seen") else _find
+                ctrl = again(win, args["name"])
             if ctrl is None:
                 return f"“{args['name']}” is no longer there."
             if args.get("right") and (args.get("menu") or _behind(win, args)):
@@ -1673,6 +1743,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
             # Pilot mode (GLIDE) reads the screen again itself: no checking here,
             # which took ~0.8 s a click.
             before = [] if GLIDE else [e.name for e in _snapshot(win)]
+            words = {e.name for e in _drawn(win)} if args.get("seen") else set()
             dialogs = _dialogs(win)
             behind = _behind(win, args)
             if behind:
@@ -1714,12 +1785,12 @@ def execute(action: str, args: dict[str, Any]) -> str:
             if GLIDE:
                 return f"Clicked “{ctrl.name}” in {win.Name}."
             where = f"{win.Name}, in the background" if behind else win.Name
-            if (
-                args.get("seen") and not changed
-            ):  # a drawing: no names that could change
-                return (
-                    f"Clicked “{ctrl.name}” in {where}. Windows can't tell whether that did "
-                    "anything there; look at the window if it matters."
+            if args.get("seen") and not changed:  # a drawing: see what is new in it
+                new = [e.name[:40] for e in _drawn(win) if e.name not in words][:8]
+                return f"Clicked “{ctrl.name}” in {where}. " + (
+                    f"New words there: {' | '.join(new)}."
+                    if new
+                    else "No words there changed; a colour or a picture may have."
                 )
             return f"Clicked “{ctrl.name}” in {where}" + (
                 "; the page changed. If that was all the user asked, stop and say so."

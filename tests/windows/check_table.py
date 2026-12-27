@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+import psutil
 import uiautomation as auto
 from PIL import Image, ImageGrab
 
@@ -162,6 +163,46 @@ check("a copied picture: asks first", "picture" in str(out), out)
 t._set("")
 out, _ = timed(lambda: t.run("desktop_table", {"app": "Notepad", "range": "A1"}, ""))
 check("Notepad is no sheet", "no spreadsheet" in str(out), out)
+
+# Ultron's own eyes: words that are only drawn, no picture sent anywhere
+vision_mode.chosen = vision_mode.look = lambda *a, **k: (
+    FAILED.append("picture sent") or ""
+)
+
+
+def eye(tool, **args):
+    return d.run(tool, {"app": "Fake Sheets", **args}, "")
+
+
+cover()
+out, took = timed(lambda: eye("desktop_elements", look=True))
+drawn = (
+    [e for e in out["page"]["elements"] if " Drawn " in e]
+    if isinstance(out, dict)
+    else out
+)
+check(
+    "first look: reads the cells",
+    all(any(w in e for e in drawn) for w in ("餐饮", "1500", "合计")),
+    took + str(drawn),
+)
+print("     memory of this process:", psutil.Process().memory_info().rss >> 20, "MB")
+cover()
+out, took = timed(lambda: eye("desktop_elements", look=True))
+check("second look", isinstance(out, dict), took)
+n = len(LOG)
+cover()
+out, took = timed(lambda: eye("desktop_click", name="餐饮"))
+time.sleep(1)
+got = [e[1] for e in LOG[n:] if e[0] == "cell"]
+check(
+    "click a cell by the word in it, behind Notepad",
+    got == ["A3"],
+    took + f"{got} {out}",
+)
+cover()
+out, _ = timed(lambda: eye("desktop_click", name="this is nowhere"))
+check("says so when it isn't there", "couldn't find" in str(out), out)
 
 # by sight: the AI (played here) says where in the picture a cell without a name is
 cover()

@@ -187,6 +187,8 @@ ultron-desktop = [
     # WebRTC echo cancelling (talk over Ultron without headphones). Both Apache-2.0.
     "sherpa-onnx>=1.10",
     "livekit>=1.0",
+    # Reads the words drawn in a window on this PC (server/eyes.py). Apache-2.0.
+    "rapidocr>=3.10",
 ]
 # Whisper on an NVIDIA GPU on Windows: the CUDA libraries CTranslate2 loads
 # (cublas64_12.dll, cudnn64_9.dll), as pip wheels inside .venv (~1.25 GB).

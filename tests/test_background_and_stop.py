@@ -171,6 +171,7 @@ def test_looking_on_its_own_never_opens_a_minimized_window(behind, monkeypatch):
     d.item = d._El("New chat", "Button", 50, 50, False)
     monkeypatch.setattr(d, "_unhide", lambda w: d.log.append("unhide"))
     monkeypatch.setattr(d, "_texts", lambda w: [])
+    monkeypatch.setattr(d, "_drawn", lambda w: [])
     d.run("desktop_elements", {"app": "Edge", "peek": True}, "")
     assert d.log == []
     d.run("desktop_elements", {"app": "Edge"}, "")
