@@ -25,6 +25,12 @@ import psutil
 
 from ultron import lang
 
+_FRONT = {
+    "type": "boolean",
+    "description": "Bring the window to the front and use the real mouse/keyboard. Only when "
+    "the user asked to see it or agreed; otherwise windows behind are operated where they are.",
+}
+
 TOOLS = [
     {
         "type": "function",
@@ -48,7 +54,8 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "desktop_click",
-            "description": "Really click (with the mouse) an item in a desktop app window: its number "
+            "description": "Really click an item in a desktop app window (in the background if the window "
+            "is behind others, with the mouse if it is in front): its number "
             "from desktop_elements (id, preferred: exact) or its visible name.",
             "parameters": {
                 "type": "object",
@@ -58,6 +65,7 @@ TOOLS = [
                     "app": {"type": "string"},
                     "double": {"type": "boolean"},
                     "right": {"type": "boolean"},
+                    "front": _FRONT,
                 },
             },
         },
@@ -79,6 +87,7 @@ TOOLS = [
                     "app": {"type": "string"},
                     "double": {"type": "boolean"},
                     "right": {"type": "boolean"},
+                    "front": _FRONT,
                 },
                 "required": ["target"],
             },
@@ -88,8 +97,8 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "desktop_type",
-            "description": "Type text with the real keyboard into a field (its number from desktop_elements "
-            "as id, or its name) or the focused field of a desktop app.",
+            "description": "Type text into a field (its number from desktop_elements as id, or its name) or, "
+            "for the window in front, the focused field. A window behind others needs id or field.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -97,6 +106,7 @@ TOOLS = [
                     "id": {"type": "integer"},
                     "field": {"type": "string"},
                     "app": {"type": "string"},
+                    "front": _FRONT,
                 },
                 "required": ["text"],
             },
@@ -106,10 +116,15 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "desktop_keys",
-            "description": "Press a real key or shortcut in a desktop app, e.g. 'f12', 'ctrl+s', 'ctrl+shift+i', 'enter', 'alt+tab'.",
+            "description": "Press a real key or shortcut in a desktop app, e.g. 'f12', 'ctrl+s', 'ctrl+shift+i', 'enter', 'alt+tab'. "
+            "In a window behind others only pageup and pagedown work: click its Send/OK button instead of enter.",
             "parameters": {
                 "type": "object",
-                "properties": {"keys": {"type": "string"}, "app": {"type": "string"}},
+                "properties": {
+                    "keys": {"type": "string"},
+                    "app": {"type": "string"},
+                    "front": _FRONT,
+                },
                 "required": ["keys"],
             },
         },
@@ -719,13 +734,156 @@ def _numbered(win: Any, n: Any) -> tuple[_El | None, str]:
     return now, ""
 
 
+# -- in the background -------------------------------------------------------------
+# A window behind others is operated through the patterns Windows gives screen readers
+# (press, choose, fill in, scroll): no mouse, no focus, whatever is in front stays there.
+# ponytail: no keys or right-clicks there; apps that offer no patterns (most games) need
+# the front.
+
+
+def _behind(win: Any, args: dict[str, Any]) -> bool:
+    """Operate it where it is? Not when it's in front, the user agreed to bring it
+    there, or Pilot drives (there you watch the pointer)."""
+    return not GLIDE and not args.get("front") and win.NativeWindowHandle != _front()
+
+
+def _needs_front(what: str, win: Any) -> str:
+    return (
+        f"Not done: {what} can't be done while {win.Name} is behind other windows. Ask the "
+        "user if you may bring it to the front; on a yes, call this again with front true."
+    )
+
+
+def _unhide(win: Any) -> None:
+    """A minimized window draws nothing and lists nothing: open it behind the others."""
+    hwnd = win.NativeWindowHandle
+    if not _user32.IsIconic(hwnd):
+        return
+    _user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+    _user32.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x13)  # HWND_BOTTOM, keep place and focus
+    _CACHE.pop(hwnd, None)
+    time.sleep(0.6)  # let it draw
+
+
+def _handles(win: Any, el: _El) -> list[Any]:
+    """The live controls with this item's name and place (a link and its own text share
+    both, so there can be a few)."""
+    from uiautomation import uiautomation as U
+
+    iu = U._AutomationClient.instance().IUIAutomation
+    req = iu.CreateCacheRequest()
+    req.AddProperty(30001)  # BoundingRectangle
+    req.TreeFilter = iu.RawViewCondition
+    hits = win.Element.FindAllBuildCache(  # 4: everything under the window
+        4, iu.CreatePropertyCondition(30005, el.name), req
+    )
+    out = []
+    for i in range(hits.Length):
+        e = hits.GetElement(i)
+        r = e.CachedBoundingRectangle
+        if (
+            abs((r.left + r.right) // 2 - el.x) <= 12
+            and abs((r.top + r.bottom) // 2 - el.y) <= 12
+        ):
+            out.append(U.Control.CreateControlFromElement(e))
+    return out
+
+
+_INVOKE, _VALUE, _SCROLL, _EXPAND = 10000, 10002, 10004, 10005
+_SELECT, _TOGGLE, _LEGACY = 10010, 10015, 10018
+_ACTS = {
+    _INVOKE: lambda p: p.Invoke(waitTime=0),
+    _SELECT: lambda p: p.Select(waitTime=0),
+    _TOGGLE: lambda p: p.Toggle(waitTime=0),
+    _EXPAND: lambda p: (
+        p.Collapse(waitTime=0) if p.ExpandCollapseState == 1 else p.Expand(waitTime=0)
+    ),
+    _LEGACY: lambda p: p.DoDefaultAction(waitTime=0),
+}
+
+
+def _press_behind(win: Any, x: int, y: int, double: bool) -> bool:
+    """Press the item at this point without the mouse. False: it offers no way to, and
+    nothing was done. One attempt only: a second could press it twice."""
+    el = next(
+        (
+            e
+            for e in _snapshot(win, fresh=True, unnamed=True)
+            if abs(e.x - x) <= 12 and abs(e.y - y) <= 12 and e.type != "Heading"
+        ),
+        None,
+    )
+    if el is None or el.type in _TEXT_BOXES - {"ComboBox"}:
+        return False
+    if double:
+        order = (_INVOKE,)  # opens it
+    elif el.type in {"ListItem", "TreeItem", "TabItem", "RadioButton"}:
+        order = (_SELECT, _INVOKE)  # a single click chooses; pressing would open a file
+    elif el.type == "CheckBox":
+        order = (_TOGGLE, _INVOKE)
+    elif el.type == "ComboBox":
+        order = (_EXPAND,)
+    else:
+        order = (_INVOKE, _TOGGLE, _EXPAND, _LEGACY)
+    controls = _handles(win, el)
+    for pattern in order:
+        for c in controls:
+            if p := c.GetPattern(pattern):
+                if pattern == _LEGACY and not p.DefaultAction:
+                    continue
+                _ACTS[pattern](p)
+                return True
+    return False
+
+
+def _fill_behind(win: Any, el: _El, text: str) -> str:
+    """Add text to a field without the keyboard, and check that it arrived."""
+    p = next((p for c in _handles(win, el) if (p := c.GetPattern(_VALUE))), None)
+    if p is None or p.IsReadOnly:
+        return _needs_front(f"typing into {el.name}", win)
+    before = p.Value or ""
+    p.SetValue(before + text, waitTime=0.2)
+    after = p.Value or ""
+    if re.sub(r"\s+", "", text) in re.sub(r"\s+", "", after):
+        return f"Typed into {el.name} in {win.Name}, in the background."
+    if after == before:
+        return _needs_front(f"typing into {el.name}", win)
+    return (
+        f"{el.name} changed, but not to what I typed. Check it with desktop_elements."
+    )
+
+
+def _scroll_behind(win: Any, up: bool) -> bool:
+    """One page up or down in the window's largest scrolling area."""
+    from uiautomation import uiautomation as U
+
+    iu = U._AutomationClient.instance().IUIAutomation
+    req = iu.CreateCacheRequest()
+    req.AddProperty(30001)
+    hits = win.Element.FindAllBuildCache(  # what can scroll up and down
+        4, iu.CreatePropertyCondition(30058, True), req
+    )
+    best = max(
+        (hits.GetElement(i) for i in range(hits.Length)),
+        key=lambda e: (
+            ((r := e.CachedBoundingRectangle).right - r.left) * (r.bottom - r.top)
+        ),
+        default=None,
+    )
+    p = U.Control.CreateControlFromElement(best).GetPattern(_SCROLL) if best else None
+    if p is None:
+        return False
+    p.Scroll(2, 0 if up else 3, waitTime=0)  # no sideways, one page
+    return True
+
+
 _POINT = (
     "Small numbered red tags mark the clickable things in this screenshot of a window. "
     'Which tag number is on: "{t}"? Reply with only the number, or NONE if it isn\'t there.'
 )
 
 
-def _locate(win: Any, target: str) -> tuple[int, int] | None:
+def _locate(win: Any, target: str, behind: bool = False) -> tuple[int, int] | None:
     """Screen point of a described target, by sight. Free vision models can't place
     pixels (1-3 of 12 hits) but can read a number: so every clickable control Windows
     knows, named or not, gets a numbered tag on the screenshot ("set of marks") and the
@@ -743,15 +901,23 @@ def _locate(win: Any, target: str) -> tuple[int, int] | None:
     marks = [
         e for e in _snapshot(win, fresh=True, unnamed=True) if e.type != "Heading"
     ][:150]
-    focus(
-        win.NativeWindowHandle
-    )  # the picture is of the screen: another app may cover it
-    CURSOR["hidden"] = True  # Pilot's cursor must not be in the picture
-    time.sleep(0.3)
-    try:
-        img = ImageGrab.grab(bbox=box).convert("RGB")
-    finally:
-        CURSOR["hidden"] = False
+    if behind:  # the window draws itself, whatever covers it
+        from ultron.server.assistant_tools import _print_window
+
+        img, _why = _print_window(win.NativeWindowHandle, win.Name)
+        if img is None:
+            return None
+        box = (r.left, r.top, r.right, r.bottom)
+    else:
+        focus(
+            win.NativeWindowHandle
+        )  # the picture is of the screen: another app may cover it
+        CURSOR["hidden"] = True  # Pilot's cursor must not be in the picture
+        time.sleep(0.3)
+        try:
+            img = ImageGrab.grab(bbox=box).convert("RGB")
+        finally:
+            CURSOR["hidden"] = False
     draw, font = ImageDraw.Draw(img), ImageFont.load_default(size=15)
     for n, e in enumerate(marks, 1):
         # in the control's top-left corner: a tag on its centre hid small icons (the
@@ -779,6 +945,10 @@ def _locate(win: Any, target: str) -> tuple[int, int] | None:
     return hit.x, hit.y
 
 
+# A risky click behind other windows is asked about once, for both.
+_MAY_SHOW = "If it can't be pressed in the background, its window comes to the front. "
+
+
 def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
     """Find a described target by sight and click it, like Open Skydive's point command."""
     target = str(args.get("target", "")).strip()[:200]
@@ -786,7 +956,8 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         return "Say what to click."
     if any(e.password for e in _snapshot(win, fresh=True)):
         return "A password field is on screen, so I won't send a picture of it. Click it yourself."
-    at = _locate(win, target)
+    behind = _behind(win, args)
+    at = _locate(win, target, True) if behind else _locate(win, target)
     if at is None:
         return f"I looked but couldn't see “{target}” in {win.Name}."
     payload = {
@@ -795,13 +966,16 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         "at": list(at),
         "double": bool(args.get("double")),
         "right": bool(args.get("right")),
+        "front": bool(args.get("front")),
     }
     if _RISKY.search(target):
         return {
             "confirm": f"I'm about to click “{target}” in {win.Name}. That may delete, send, buy, "
-            "install or change something. Say yes to click it, or cancel.",
+            "install or change something. "
+            + (_MAY_SHOW if behind else "")
+            + "Say yes to click it, or cancel.",
             "action": "click",
-            "args": payload,
+            "args": {**payload, "approved": True},
         }
     return execute("click", payload)
 
@@ -887,15 +1061,21 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         app = str(args.get("app", "") or "")
         if name == "desktop_keys":
             combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
+            win = _window(app)
+            if win is not None and win.NativeWindowHandle != _front() and not GLIDE:
+                if args.get("front"):
+                    focus(win.NativeWindowHandle)  # the checks below read its focus
+                elif combo not in ("pageup", "pagedown"):
+                    return _needs_front(f"pressing {combo}", win)
+            shown = bool(args.get("front"))
             if _risky_combo(combo):
                 return {
                     "confirm": f"I'm about to press {combo} in {app or 'the active window'}. That can close or delete "
                     "things. Say yes to press it, or cancel.",
                     "action": "keys",
-                    "args": {"keys": combo, "app": app},
+                    "args": {"keys": combo, "app": app, "front": True},
                 }
             if combo in _SUBMIT_KEYS:
-                win = _window(app)
                 why = _enter_sends(win) if win is not None else ""
                 if why:
                     return {
@@ -903,13 +1083,16 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                         "there, that may send, post or submit what's typed. Say yes to "
                         "press it, or cancel.",
                         "action": "keys",
-                        "args": {"keys": combo, "app": app},
+                        "args": {"keys": combo, "app": app, "front": True},
                     }
-            return execute("keys", {"keys": combo, "app": app})
+            return execute("keys", {"keys": combo, "app": app, "front": shown})
 
         win = _window(app)
         if win is None:
             return f"I can't see a window for {app}. Is it open?"
+        # peek: Ultron looking on its own; it must not open what you minimized
+        if not args.get("peek") and _behind(win, args):
+            _unhide(win)
 
         if name == "desktop_elements":
             shown = _SHOWN[win.NativeWindowHandle] = _elements(win)
@@ -938,14 +1121,17 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 "app": app,
                 "double": bool(args.get("double")),
                 "right": bool(args.get("right")),
+                "front": bool(args.get("front")),
             }
             # A text box named "Post body" only takes typing; buttons and links act.
             if ctrl.type not in _TEXT_BOXES and _RISKY.search(ctrl.name or target):
                 return {
                     "confirm": f"I'm about to click “{ctrl.name}” in {win.Name}. That may delete, send, buy, install "
-                    "or change something. Say yes to click it, or cancel.",
+                    "or change something. "
+                    + (_MAY_SHOW if _behind(win, args) else "")
+                    + "Say yes to click it, or cancel.",
                     "action": "click",
-                    "args": payload,
+                    "args": {**payload, "approved": True},
                 }
             aim(ctrl)
             return execute("click", {**payload, "at": [ctrl.x, ctrl.y]})  # this one
@@ -973,9 +1159,16 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     return f"I couldn't find a field called {field} in {win.Name}."
                 if ctrl.password:
                     return "That's a password field, so I won't type into it. Please type it yourself."
+                if _behind(win, args):
+                    return _fill_behind(win, ctrl, text)
                 focus(win.NativeWindowHandle)
                 aim(ctrl)
                 click_at(ctrl.x, ctrl.y)
+            elif _behind(win, args):
+                return (
+                    f"{win.Name} is behind other windows: say which field to type into "
+                    "(its number from desktop_elements)."
+                )
             elif not focus(win.NativeWindowHandle):
                 return f"Windows wouldn't let me focus {win.Name}."
             focused = auto.GetFocusedControl()
@@ -1013,6 +1206,11 @@ def execute(action: str, args: dict[str, Any]) -> str:
     with auto.UIAutomationInitializerInThread():
         win = _window(args.get("app", ""))
         if action == "keys":
+            if win is not None and _behind(win, args):  # only paging gets here
+                _unhide(win)
+                if _scroll_behind(win, args["keys"] == "pageup"):
+                    return f"Pressed {args['keys']} in {win.Name}, in the background."
+                return _needs_front("scrolling", win)
             if win is not None and not focus(win.NativeWindowHandle):
                 return f"Windows wouldn't let me focus {win.Name}."
             press(args["keys"])
@@ -1032,13 +1230,25 @@ def execute(action: str, args: dict[str, Any]) -> str:
             # which took ~0.8 s a click.
             before = [] if GLIDE else [e.name for e in _snapshot(win)]
             dialogs = _dialogs(win)
-            focus(win.NativeWindowHandle)
-            click_at(
-                ctrl.x,
-                ctrl.y,
-                double=args.get("double", False),
-                right=args.get("right", False),
-            )
+            behind = _behind(win, args)
+            if behind:
+                was = _user32.GetForegroundWindow()
+                behind = not args.get("right") and _press_behind(
+                    win, ctrl.x, ctrl.y, args.get("double", False)
+                )
+                if not behind and not args.get("approved"):
+                    return _needs_front(f"clicking “{ctrl.name}”", win)
+                # some apps jump forward when pressed: give you your window back
+                if behind and _user32.GetForegroundWindow() == win.NativeWindowHandle:
+                    focus(was)
+            if not behind:
+                focus(win.NativeWindowHandle)
+                click_at(
+                    ctrl.x,
+                    ctrl.y,
+                    double=args.get("double", False),
+                    right=args.get("right", False),
+                )
             # Say whether it worked, so the brain doesn't report "done" on a click
             # that did nothing. Look a few times: GitHub swaps pages after ~1-2 s.
             # ponytail: a page slower than 2.5 s reads as unchanged.
@@ -1056,7 +1266,8 @@ def execute(action: str, args: dict[str, Any]) -> str:
                 )
             if GLIDE:
                 return f"Clicked “{ctrl.name}” in {win.Name}."
-            return f"Clicked “{ctrl.name}” in {win.Name}" + (
+            where = f"{win.Name}, in the background" if behind else win.Name
+            return f"Clicked “{ctrl.name}” in {where}" + (
                 "; the page changed. If that was all the user asked, stop and say so."
                 if changed
                 else ", but nothing on the page changed."

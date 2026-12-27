@@ -42,6 +42,7 @@ def desktop(monkeypatch):
     had = sys.modules.pop(name, None)
     d = importlib.import_module(name)
     monkeypatch.setattr(d, "focus", lambda h: True)
+    monkeypatch.setattr(d, "_front", lambda: 1)  # the window in these tests
     monkeypatch.setattr(d, "aim", lambda e: None)
     monkeypatch.setattr(d, "click_at", lambda *a, **k: None)
     d.typed, d.auto = [], auto
@@ -81,7 +82,9 @@ def test_ultron_answers_from_the_document():
 
 
 @pytest.mark.parametrize("combo", ["alt+f4", "ctrl+w", "delete", "win+l"])
-def test_listed_keys_ask_first(desktop, combo):
+def test_listed_keys_ask_first(desktop, monkeypatch, combo):
+    win = NS(Name="App", NativeWindowHandle=1)
+    monkeypatch.setattr(desktop, "_window", lambda app: win)
     assert "confirm" in desktop.run("desktop_keys", {"keys": combo}, "")
 
 

@@ -270,6 +270,18 @@ def ack(code: str | None = None) -> str:
     return _ACK.get(fixed_reply() or code or primary(), _ACK["en"])
 
 
+_STOPPED = {
+    "zh": "好的，已停下。",
+    "ja": "はい、止めました。",
+    "es": "De acuerdo, me detengo.",
+    "en": "Stopped.",
+}
+
+
+def stopped(said: str) -> str:
+    return _STOPPED[fixed_reply() or text_language(said)]
+
+
 def not_heard(code: str | None = None) -> str:
     return _NOT_HEARD.get(fixed_reply() or code or primary(), _NOT_HEARD["en"])
 

@@ -837,6 +837,18 @@ class Brain:
         if text.strip():
             threading.Thread(target=post, daemon=True, name="ultron-share").start()
 
+    @staticmethod
+    def stop_acting() -> None:
+        """Hands too, not only the voice: end the running task before its next step."""
+
+        def post() -> None:
+            try:
+                httpx.post(f"{API}/v1/ultron/stop", timeout=5)
+            except Exception as exc:
+                log.warning("Couldn't stop the running task: %s", exc)
+
+        threading.Thread(target=post, daemon=True, name="ultron-stop").start()
+
     def _context(self, text: str) -> list[dict]:
         """The recent conversation, wherever it happened. Found live: context didn't
         carry over, because the PC kept its own 12 lines, separate from what you typed
@@ -1438,6 +1450,7 @@ class Ears:
             return
         if _STOP.match(text) or lang.STOP_INTL.match(text):
             self.app.mouth.stop()
+            self.app.brain.stop_acting()
             self.app.conversing = False
             return
         # short Latin replies follow the reply language, or yours

@@ -9,6 +9,7 @@ it. Credentials come from GMAIL_ADDRESS / GMAIL_APP_PASSWORD (loaded from
 
 from __future__ import annotations
 
+import contextlib
 import email
 import imaplib
 import json
@@ -17,6 +18,7 @@ import os
 import re
 import smtplib
 import sys
+import threading
 import time
 from datetime import datetime
 from email.header import decode_header, make_header
@@ -163,6 +165,32 @@ _PLACEHOLDER = re.compile(
 )
 
 PENDING_SECONDS = 120  # a question left unanswered this long is dropped
+
+# One request acts at a time: they share one mouse, one screen. A new request (or "stop")
+# takes the turn, and the old one ends before its next action.
+_STOP = _Either(
+    re.compile(
+        r"^\W*(please )?(stop|halt|cancel|abort)( it| that| now)?( please)?\W*$", re.I
+    ),
+    lang.STOP_INTL,
+)
+_TURN = {"n": 0}
+_ACTING = threading.Lock()  # held while a click, key or page action runs
+
+
+def _take_turn() -> int:
+    from ultron.server import pilot_mode
+
+    pilot_mode.stop()
+    _TURN["n"] += 1
+    return _TURN["n"]
+
+
+def stop_acting() -> None:
+    """Stop whatever Ultron is doing, and drop any action still waiting for a yes."""
+    _take_turn()
+    _DRAFTS.clear()
+
 
 # conversation id -> pending draft. ponytail: in-memory, lost on restart
 # (a lost draft is just never sent, which is the safe failure).
@@ -485,7 +513,8 @@ _GUARD_INTRO = (
 _GUARD_DESKTOP = (
     "For any desktop app, a page in the user's own browser (Edge/Chrome, e.g. after open_website) "
     "or a browser's own pop-ups/prompts, use desktop_elements then desktop_click "
-    "(real mouse), desktop_type and desktop_keys (real keyboard): so you CAN see and use the user's own "
+    ", desktop_type and desktop_keys. A window behind others is operated in the background, where "
+    "it is; set front only if the user wants to see it or agreed. So you CAN see and use the user's own "
     "Edge/Chrome, signed in as them; never say you can't. Never say something isn't on the "
     "screen before looking with desktop_elements in this turn. If what the user named isn't "
     "there, say so in one sentence and stop: don't press keys, go back or search to hunt for it. "
@@ -1446,6 +1475,8 @@ def _instant(conv: str, said: str) -> str | None:
             ):
                 return None
         result = _run_tool(conv, name, args, said)
+        if name == "desktop_keys" and result.startswith("Not done:"):
+            return None  # the model asks you about the front, in your language
         if name == "desktop_keys" and result.startswith("Pressed"):
             return "Done."  # not the whole window title, out loud
         return _FINAL.pop(conv, result)  # read_screen's private answer
@@ -1553,7 +1584,7 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
         and not _LAUNCH_BROWSER.fullmatch(ask.strip(" .!?"))
     ):
         app = "Chrome" if re.search(r"\bchrome\b", ask + recent, re.I) else "Edge"
-        page = _run_tool(conv, "desktop_elements", {"app": app}, said)
+        page = _run_tool(conv, "desktop_elements", {"app": app, "peek": True}, said)
         named = re.findall(r"[a-z]{4,}", ask.lower())
         if not (implied and "can't see a window" in page) and not (
             follow_up and not any(w in page.lower() for w in named)
@@ -1630,6 +1661,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     if assistant_tools.is_own_echo(last):  # the mic caught Ultron (either app)
         logger.info("Ignored Ultron's own voice: %s", last[:80])
         return
+    turn = _take_turn()
     draft = _DRAFTS.pop(conv, None)
     if draft and time.time() - draft.get("ts", time.time()) > PENDING_SECONDS:
         draft = None
@@ -1638,6 +1670,11 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         if done is not None:
             yield done
             return
+
+    if _STOP.match(last):
+        stop_acting()
+        yield lang.stopped(last)
+        return
 
     quick = _instant(conv, last)
     if quick is not None:
@@ -1746,6 +1783,8 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     for _ in range(
         12
     ):  # bounded tool rounds (the model often does one click per round)
+        if turn != _TURN["n"]:
+            return
         gen = _chat_stream(
             convo, own_browser, effort="low" if page_task and rounds == 0 else None
         )
@@ -1756,6 +1795,8 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
             except StopIteration as stop:
                 msg = stop.value or {}
                 break
+            if turn != _TURN["n"]:  # you said something else meanwhile
+                return
             if muted:
                 continue
             if live:
@@ -1844,6 +1885,8 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         # then its own list entry leaves the second one "unchanged", not failed.
         unverified = changed_any = False
         for call in calls:
+            if turn != _TURN["n"]:
+                return
             fn = call.get("function", {})
             try:
                 args = json.loads(fn.get("arguments") or "{}")
@@ -1875,7 +1918,11 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                     "something different, or tell the user what is blocking."
                 )
             else:
-                result = _run_tool(conv, fn.get("name", ""), args, last)
+                acts = fn.get("name", "").startswith(("desktop_", "browser_"))
+                with _ACTING if acts else contextlib.nullcontext():
+                    if turn != _TURN["n"]:  # it changed while the last action finished
+                        return
+                    result = _run_tool(conv, fn.get("name", ""), args, last)
                 if _NO_CHANGE in result:
                     no_change.add(key)
                 if fn.get("name") == "desktop_click":
@@ -1986,6 +2033,14 @@ def _check(request: Request, json_body: bool = False) -> None:
         "application/json"
     ):
         raise HTTPException(status_code=415, detail="JSON required")
+
+
+@ultron_router.post("/v1/ultron/stop")
+def ultron_stop(request: Request) -> dict[str, bool]:
+    """You said "stop": end the running task before its next action."""
+    _check(request)
+    stop_acting()
+    return {"stopped": True}
 
 
 @ultron_router.get("/v1/ultron/permissions")

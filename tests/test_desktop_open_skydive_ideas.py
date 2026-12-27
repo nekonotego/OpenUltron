@@ -110,6 +110,12 @@ def test_numbered_item_is_rechecked_and_refused_when_it_moved(monkeypatch):
     assert "no item #9" in d._numbered(win, 9)[1]
 
 
+@pytest.fixture(autouse=True)
+def _in_front(monkeypatch):
+    """These windows are in front; behind others: test_background_and_stop.py."""
+    monkeypatch.setattr(d, "_front", lambda: 1)
+
+
 def test_click_reports_whether_the_page_changed(monkeypatch):
     pages = iter(
         [

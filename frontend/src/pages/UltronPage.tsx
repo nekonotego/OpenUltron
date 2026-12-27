@@ -1208,6 +1208,12 @@ export function UltronPage() {
     }
   }, [orbBeat, resume, say]);
 
+  /** You pressed stop: Ultron's hands stop too, not only its voice. */
+  const stopActing = useCallback(() => {
+    interrupt();
+    void fetch(hub() + '/v1/ultron/stop', { method: 'POST', headers: authHeaders() }).catch(() => undefined);
+  }, [interrupt]);
+
   const stopMic = useCallback(() => {
     void stopRecorder();
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -1231,7 +1237,7 @@ export function UltronPage() {
   const onCore = useCallback(() => {
     const p = phaseRef.current;
     if (p === 'thinking' || p === 'speaking') {
-      interrupt();
+      stopActing();
       resume();
     } else if (onPhone()) {
       phoneEarsRef.current = !phoneEarsRef.current;
@@ -1244,7 +1250,7 @@ export function UltronPage() {
       say({ role: 'system', text: t('Listening through the PC. While this window is open, just talk: no need to say “Ultron”.') });
     } else if (streamRef.current) stopMic();
     else void startMic();
-  }, [go, interrupt, resume, say, startMic, stopMic, t]);
+  }, [go, stopActing, resume, say, startMic, stopMic, t]);
 
   // Listening through the PC app: start listening as soon as the window opens, and
   // turn talk mode off when it closes (else it would last until the server times it out).
@@ -1458,7 +1464,7 @@ export function UltronPage() {
           miniRef={visionMini}
           busy={phase === 'thinking' || phase === 'speaking'}
           onGesture={(g) => {
-            if (g === 'stop') interrupt(); // open palm held while Ultron talks
+            if (g === 'stop') stopActing(); // open palm held while Ultron talks
             else void respond('What is this?'); // finger held up: ask about what's in view
           }}
         />

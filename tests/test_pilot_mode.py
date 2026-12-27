@@ -113,6 +113,7 @@ def test_after_open_it_reads_the_opened_app_not_the_front_window(monkeypatch):
 
 def test_one_run_at_a_time_and_idle_switch_off(monkeypatch):
     _setup(monkeypatch, [])
+    monkeypatch.setattr(p, "SWITCH_S", 0.05)
     assert p._RUN.acquire(blocking=False)
     try:
         assert list(p.run("t", "anything", lambda *a: "")) == [

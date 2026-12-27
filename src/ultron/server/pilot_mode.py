@@ -39,6 +39,15 @@ MOVED_PX = 40  # the user moving the mouse this far stops the run
 MODEL = os.environ.get("ULTRON_PILOT_MODEL", "nvidia/qwen/qwen4-35b-a3b")
 IDLE_S = 300  # Pilot switches itself off after 5 quiet minutes: stray audio can't drive
 _RUN = threading.Lock()  # one run at a time: two would fight over the mouse
+SWITCH_S = 10  # how long a new request waits for the old run to let go
+_NOW: dict[str, Any] = {"stop": None}  # the run in progress
+
+
+def stop() -> None:
+    """Stop the run in progress before its next action ("stop", or a new request)."""
+    if _NOW["stop"] is not None:
+        _NOW["stop"].why = " "  # nothing to say: whoever stopped it answers
+
 
 PROMPT = """You are Ultron in Pilot mode: you operate the user's Windows PC for them.
 Each turn you get the user's request, the active window and its controls
@@ -337,10 +346,10 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     from ultron.server import desktop_control, ultron_brain
 
     run_tool = run_tool or ultron_brain._run_tool
-    if not _RUN.acquire(blocking=False):
+    if not _RUN.acquire(timeout=SWITCH_S):
         yield "I'm already driving. Press Esc twice to stop me first."
         return
-    stop = _Stop()
+    stop = _NOW["stop"] = _Stop()
     STATE.update(step=0, since=time.time(), took=0.0)
     desktop_control.GLIDE = True  # the pointer flies to each target, so you see it move
     if hasattr(desktop_control, "CURSOR"):  # the floating cursor starts at the pointer
@@ -481,6 +490,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     finally:
         desktop_control.GLIDE = False
         stop.close()
+        _NOW["stop"] = None
         STATE["at"] = time.time()  # the idle clock starts after the run
         STATE["took"] = STATE["at"] - STATE["since"]
         _RUN.release()
