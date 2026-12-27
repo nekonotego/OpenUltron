@@ -245,10 +245,10 @@ _NOT_HEARD = {
 }
 # Whisper's initial prompt: punctuated, in the right script, with names it mishears.
 _HINT = {
-    "zh": "奥创，打开浏览器。帮我看一下今天的日程。Telegram、Gmail、YouTube。",
-    "ja": "ウルトロン、ブラウザを開いて。今日の予定を教えて。Gmail、YouTube。",
-    "es": "Ultrón, abre el navegador. ¿Qué tengo hoy en el calendario? Gmail, YouTube.",
-    "en": "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, "
+    "zh": "奥创，打开浏览器。帮我看一下今天的日程。Claude、ChatGPT、Google、Gmail、YouTube。",
+    "ja": "ウルトロン、ブラウザを開いて。今日の予定を教えて。Claude、ChatGPT、Google、Gmail、YouTube。",
+    "es": "Ultrón, abre el navegador. ¿Qué tengo hoy en el calendario? Claude, ChatGPT, Google, Gmail, YouTube.",
+    "en": "Ultron, Claude, ChatGPT, Google, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, "
     "reminder, YouTube, Chrome.",
 }
 

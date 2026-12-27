@@ -21,6 +21,7 @@ $('other').oncontextmenu=e=>{e.preventDefault();$('menu').style.display='block';
 $('ren').onclick=()=>{log('rename');$('menu').style.display='none'};
 $('c1').ondragstart=()=>log('dragstart');$('c2').ondragover=e=>e.preventDefault();$('c2').ondrop=()=>log('drop','c1->c2');
 let on=0;$('slide').onpointerdown=e=>{on=1;$('slide').setPointerCapture(e.pointerId);log('grab')};$('slide').onpointerup=e=>{if(on)log('released',Math.round(e.clientX),Math.round(e.clientY));on=0};
+document.querySelector('main').addEventListener('scroll',e=>log('scrolled',e.target.scrollTop));$('nav').addEventListener('scroll',e=>log('nav scrolled',e.target.scrollTop));
 document.addEventListener('visibilitychange',()=>log('visible',document.visibilityState));
 try{const {Editor}=await import('https://esm.sh/@tiptap/core@2.11.5');const S=(await import('https://esm.sh/@tiptap/starter-kit@2.11.5')).default;
 $('ed').remove();window.ed=new Editor({element:$('tip'),extensions:[S],editorProps:{attributes:{role:'textbox','aria-label':'Write your prompt'}},onUpdate:({editor})=>log('editor',editor.getText())});log('ready','tiptap')}catch(e){log('ready','plain '+e)}

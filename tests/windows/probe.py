@@ -46,45 +46,38 @@ bg("plain type",lambda:run("desktop_type",field="Plain field",text="東京 abc")
 bg("send approved",lambda:d.execute("click",{"name":"Send message","app":"Fake Chat","approved":True}))
 bg("far section",lambda:run("desktop_click",name="Ultron project"))
 bg("scroll",lambda:run("desktop_keys",keys="pagedown"))
-def el(name):
-    with auto.UIAutomationInitializerInThread(): return d._find(d._window("Fake Chat"),name)
-def ctx():
+def debug():
     with auto.UIAutomationInitializerInThread():
-        w=d._window("Fake Chat"); c=d._handles(w,d._find(w,"New chat"))[0]
-        return c.Element.QueryInterface(U._AutomationClient.instance().UIAutomationCore.IUIAutomationElement3).ShowContextMenu()
-bg("ShowContextMenu",ctx); bg("menu item",lambda:run("desktop_click",name="Rename"))
-def child(root,want):
-    found=[]
-    @ctypes.WINFUNCTYPE(ctypes.c_bool,ctypes.c_void_p,ctypes.c_void_p)
-    def each(h,_):
-        b=ctypes.create_unicode_buffer(80); u32.GetClassNameW(V(h),b,80); found.append((h,b.value)); return True
-    u32.EnumChildWindows(V(root),each,0); print("  children",found); return next((h for h,c in found if c in want),root)
-def post_key(h,vk,mods=()):
-    tid=u32.GetWindowThreadProcessId(V(h),None); me=ctypes.windll.kernel32.GetCurrentThreadId()
-    ok=u32.AttachThreadInput(me,tid,True); ks=(ctypes.c_ubyte*256)(); u32.GetKeyboardState(ks); keep=bytes(ks)
-    for m in mods: ks[m]=0x80
-    u32.SetKeyboardState(ks)
-    scan=u32.MapVirtualKeyW(vk,0)
-    u32.PostMessageW(V(h),0x100,V(vk),V(1|scan<<16)); u32.PostMessageW(V(h),0x101,V(vk),V(0xC0000001|scan<<16)); time.sleep(.25)
-    u32.SetKeyboardState((ctypes.c_ubyte*256)(*keep)); u32.AttachThreadInput(me,tid,False); return "attached" if ok else "not attached"
-R=("Chrome_RenderWidgetHostHWND",)
-bg("posted F2",lambda:post_key(child(page,R),0x71)); bg("posted ctrl+K",lambda:post_key(child(page,R),ord("K"),(0x11,)))
-bg("posted enter",lambda:post_key(child(page,R),0x0D))
-def post_drag(a,b):
-    ea,eb=el(a),el(b); h=child(page,R); pt=(ctypes.c_long*2)(0,0); u32.ClientToScreen(V(h),pt)
-    lp=lambda x,y:V(((y-pt[1])<<16)|((x-pt[0])&0xFFFF))
-    u32.PostMessageW(V(h),0x200,V(0),lp(ea.x,ea.y)); u32.PostMessageW(V(h),0x201,V(1),lp(ea.x,ea.y))
-    for i in range(1,11): u32.PostMessageW(V(h),0x200,V(1),lp(ea.x+(eb.x-ea.x)*i//10,ea.y+(eb.y-ea.y)*i//10)); time.sleep(.03)
-    u32.PostMessageW(V(h),0x202,V(0),lp(eb.x,eb.y)); return tuple(ea[2:4]),tuple(eb[2:4])
-bg("posted drag pointer",lambda:post_drag("Slider knob","Send message")); bg("posted drag html5",lambda:post_drag("Card one","Card two"))
+        w=d._window("Fake Chat"); d._unhide(w); iu=U._AutomationClient.instance().IUIAutomation; r=iu.CreateCacheRequest(); r.AddProperty(30005); r.AddProperty(30003); r.AddProperty(30022); r.TreeFilter=iu.RawViewCondition
+        a=w.Element.FindAllBuildCache(4,iu.CreatePropertyCondition(30035,True),r); b=w.Element.FindAllBuildCache(4,iu.CreateTrueCondition(),r)
+        n=[(b.GetElement(k).CachedName,b.GetElement(k).CachedControlType,b.GetElement(k).CachedIsOffscreen) for k in range(b.Length)]
+        return a.Length,b.Length,[x for x in n if "roject" in (x[0] or "") or "number 6" in (x[0] or "")]
+bg("debug",debug)
+bg("right lists page menu",lambda:run("desktop_click",name="New chat",right=True))
+bg("right chooses",lambda:run("desktop_click",name="New chat",right=True,menu="Rename"))
+bg("right native lists",lambda:run("desktop_click",name="Plain field",right=True))
+bg("right native chooses",lambda:run("desktop_click",name="Plain field",right=True,menu="Select all"))
+bg("right risky",lambda:run("desktop_click",name="New chat",right=True,menu="Delete"))
+bg("ctrl+k",lambda:run("desktop_keys",keys="ctrl+k")); bg("shift+f2",lambda:run("desktop_keys",keys="shift+f2"))
+bg("enter asks",lambda:run("desktop_keys",keys="enter")); bg("enter approved",lambda:d.execute("keys",{"keys":"enter","app":"Fake Chat","front":False}))
+bg("drag pointer",lambda:run("desktop_drag",name="Slider knob",to_name="Send message"))
+bg("drag html5",lambda:run("desktop_drag",name="Card one",to_name="Card two"))
 u32.ShowWindow(V(page),3); time.sleep(1); 
 def state(): return ("zoomed",u32.IsZoomed(V(page)),"iconic",u32.IsIconic(V(page)))
 bg("maximized click",lambda:(state(),run("desktop_click",name="New chat"),state()))
 u32.ShowWindow(V(page),6); bg("minimized click",lambda:run("desktop_click",name="New chat"))
 # a plain Windows program behind: Notepad itself, with Edge in front
-def edit_text():
-    e=child(pad,("Edit","RichEditD2DPT")); b=ctypes.create_unicode_buffer(300); u32.SendMessageW(V(e),0xD,V(300),b); return b.value
-d.focus(page); time.sleep(1)
-step("notepad type behind",lambda:(d.run("desktop_elements",{"app":"notepad"},"")["page"]["elements"],))
-step("notepad F5 posted",lambda:(post_key(child(pad,("Edit","RichEditD2DPT")),0x74),time.sleep(.5),edit_text()))
-step("notepad ctrl+a posted, x",lambda:(post_key(child(pad,("Edit","RichEditD2DPT")),ord("A"),(0x11,)),post_key(child(pad,("Edit","RichEditD2DPT")),0x2E),time.sleep(.5),edit_text()))
+def back(name,fn): d.focus(page); time.sleep(1); return step(name,fn)
+def txt():
+    with auto.UIAutomationInitializerInThread(): return d._handles(w:=d._window("notepad"),d._find(w,"Text Editor"))[0].GetPattern(10002).Value
+pad_run=lambda n,**a:(d.run(n,{"app":"notepad",**a},""),txt())
+back("notepad type",lambda:pad_run("desktop_type",field="Text Editor",text="line one"))
+back("notepad type more",lambda:pad_run("desktop_type",field="Text Editor",text=" two"))
+back("notepad f5",lambda:pad_run("desktop_keys",keys="f5"))
+back("notepad menu",lambda:pad_run("desktop_click",name="Text Editor",right=True,menu="Select All"))
+back("notepad ctrl+x",lambda:pad_run("desktop_keys",keys="ctrl+x"))
+from ultron.server import pc_control as pc
+print("store:",pc._store_app("setting"),pc._store_app("paint"),pc._store_app("zzz"))
+import os
+s1=pc._store_app("setting") or pc._store_app("magnif")
+if s1: os.startfile(s1[1]); time.sleep(4); print("opened:",s1[0],[w.Name for w in auto.GetRootControl().GetChildren()][:6])

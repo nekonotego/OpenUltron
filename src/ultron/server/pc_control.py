@@ -233,6 +233,25 @@ def _start_menu_shortcuts() -> dict[str, Path]:
     return found
 
 
+def _store_app(key: str) -> tuple[str, str] | None:
+    """(name, what to open) of a Store app. Claude, ChatGPT and other Store installs
+    have no shortcut file; Windows lists them, with everything else in Start, here."""
+    try:
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+        apps = [(i.Name, i.Path) for i in shell.NameSpace("shell:AppsFolder").Items()]
+    except Exception:  # not on Windows, or the shell is restarting
+        return None
+    hits = [(n, p) for n, p in apps if key and key in n.lower()]
+    if not hits:
+        return None
+    name, path = min(hits, key=lambda h: len(h[0]))  # "Claude", not "Claude Code"
+    return name, "shell:AppsFolder\\" + path
+
+
 def _match_processes(name: str) -> list[psutil.Process]:
     """Running user apps whose exe or friendly name matches *name*."""
     from ultron.server.app_tracker import _NAMES
@@ -345,6 +364,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if hit:
             open_path(str(hit))  # noqa: S606 -- a Start Menu shortcut / installed app
             return f"Opened {hit.stem}."
+        if found := _store_app(key):
+            open_path(found[1])
+            return f"Opened {found[0]}."
         return f"I couldn't find an app called {target} on this PC."
 
     if name == "open_website":

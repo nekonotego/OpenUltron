@@ -1492,6 +1492,11 @@ _HEARD_FIXES = [
         ),
         "bug bounty",
     ),
+    (  # found live: "打开ChatGPT" was heard as "打开XGBT", and no such app exists
+        re.compile(r"(?<![A-Za-z])(X|chat)[\s-]?G[BP]T(?![A-Za-z])", re.I),
+        "ChatGPT",
+    ),
+    (re.compile(r"克劳德|克勞德|クロード"), "Claude"),
     (re.compile(r"\babove\s+boundary\s+(?=program|report|hunt)", re.I), "bug bounty "),
     (
         re.compile(r"\b(?:sentinal|centinel|centennial|sentinel's)\b(?=\s+mode)", re.I),
