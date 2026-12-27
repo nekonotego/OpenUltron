@@ -26,7 +26,7 @@ def pos():
 def step(name, fn):
     n=len(LOG); before=(u32.GetForegroundWindow(),pos()); t=time.time()
     try: out=fn()
-    except Exception as e: out="EXC "+repr(e); traceback.print_exc(limit=3)
+    except Exception as e: out="EXC "+repr(e)
     took=time.time()-t; time.sleep(1)
     print(f"\n### {name} [{took:.1f}s] front_kept={u32.GetForegroundWindow()==before[0]} mouse_kept={pos()==before[1]}\n  -> {str(out)[:900]}\n  page: {LOG[n:]}",flush=True)
     return out
@@ -56,8 +56,26 @@ def wake_flash():
         time.sleep(.1); n=names()
         if "New chat" in n: break
     print("  flash wake after",i,LOG[-2:]); down(); return names()
-step("wake alpha",wake_alpha); time.sleep(3)
-if "New chat" not in names(): step("wake flash",wake_flash)
+
+class PT(ctypes.Structure): _fields_=[("x",ctypes.c_long),("y",ctypes.c_long)]
+u32.GetAncestor.restype=ctypes.c_void_p; u32.WindowFromPoint.restype=ctypes.c_void_p; u32.WindowFromPoint.argtypes=[PT]
+def top(): return u32.GetAncestor(V(u32.WindowFromPoint(PT(400,300))),2)==page
+def look(tag,secs=2.5):
+    t=time.time(); n=[]
+    while time.time()-t<secs:
+        n=names()
+        if "New chat" in n: break
+        time.sleep(.1)
+    print(f"  {tag}: on_top={top()} tree={'New chat' in n} after {time.time()-t:.1f}s vis={LOG[-1]}"); return "New chat" in n
+def wakes():
+    up(); 
+    if look("topmost"): down(); return "topmost"
+    u32.SetWindowPos(V(page),V(-1),21,20,900,650,0x10)
+    if look("topmost+move"): down(); return "move"
+    down(); u32.ShowWindow(page,7); time.sleep(.3); u32.ShowWindow(page,4)
+    if look("min+show"): down(); return "min"
+    return "none"
+step("wakes",wakes)
 time.sleep(3); step("names after",names)
 step("list",lambda:run("desktop_elements"))
 step("button",lambda:run("desktop_click",name="New chat"))
