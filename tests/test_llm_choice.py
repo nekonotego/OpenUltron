@@ -108,6 +108,71 @@ def test_openai_gets_the_length_limit_it_accepts():
     assert body == {"max_completion_tokens": 700}
 
 
+@pytest.mark.parametrize(
+    "said, used",
+    [
+        ("", "http://127.0.0.1:11434"),
+        ("0.0.0.0", "http://127.0.0.1:11434"),  # Ollama's "listen everywhere"
+        ("0.0.0.0:11500", "http://127.0.0.1:11500"),
+        ("http://box.lan:11434/", "http://box.lan:11434"),
+        ("[::1]:11434", "http://[::1]:11434"),
+    ],
+)
+def test_ollamas_own_address_setting_works(monkeypatch, said, used):
+    monkeypatch.setenv("OLLAMA_HOST", said)
+    assert llm._ollama() == used
+
+
+def test_an_ai_without_a_key_can_be_asked(monkeypatch):
+    """Ollama never answered: "Bearer " with nothing after it is an illegal header, and
+    only a real connection notices."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = {}
+
+    class Server(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen["key"] = self.headers.get("Authorization")
+            n = int(self.headers["Content-Length"])
+            seen["body"] = json.loads(self.rfile.read(n))
+            out = b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    here = f"http://127.0.0.1:{server.server_port}/v1"
+    monkeypatch.setitem(
+        llm.PROVIDERS, "ollama", llm.PROVIDERS["ollama"]._replace(base=here)
+    )
+    monkeypatch.setattr(b, "_local", lambda m: pytest.fail("fell back"))
+    for choice in ("ollama", "custom"):
+        llm.save({"provider": choice, "model": "m", "base": here})
+        assert "".join(b._chat_stream([{"role": "user", "content": "hi"}])) == "hi"
+        assert seen["key"] is None
+        # Ollama is told not to think aloud; an unknown server might refuse the word
+        assert ("reasoning_effort" in seen["body"]) == (choice == "ollama")
+    server.shutdown()
+
+
+def test_every_setting_in_the_template_is_real():
+    """Seven of them were read by nothing: people filled them in for no effect."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    text = (root / "configs/ultron/cloud-keys.example.env").read_text(encoding="utf-8")
+    names = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]+)=", text, re.M))
+    code = "".join(p.read_text("utf-8") for p in (root / "src/ultron").rglob("*.py"))
+    assert len(names) > 8 and [n for n in names if f'"{n}"' not in code] == []
+
+
 def test_the_phone_cannot_change_the_ai():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -334,6 +399,44 @@ def test_sign_out_ends_it_at_openai(openai):
     url, data = openai.asked[-1]
     assert url == plan.REVOKE and data["token"] == "rt-1"
     assert not plan.status()["signed_in"]
+
+
+def test_another_account_ends_the_first_one_at_openai(openai):
+    sign_in(openai)
+    q = parse_qs(urlparse(plan.start_login(another_account=True)).query)
+    assert openai.asked[-1][0] == plan.REVOKE  # not left alive for 30 days
+    assert q["client_id"] == ["dynamic_agent_client"]
+    assert not plan.status()["signed_in"]
+
+
+def test_signing_out_during_a_sign_in_wins(openai, monkeypatch):
+    real = openai.post
+
+    def post(url, data=None, **kw):
+        out = real(url, data=data, **kw)
+        if url == plan.TOKEN:
+            plan.cancel_login()  # you pressed "Sign out" while OpenAI was answering
+        return out
+
+    monkeypatch.setattr(plan.httpx, "post", post)
+    sign_in(openai)
+    assert not plan.status()["signed_in"] and plan.status()["login"] == ""
+
+
+def test_a_silent_connection_does_not_block_the_sign_in(openai, monkeypatch):
+    import socket
+
+    real, held = plan.start_login, []
+
+    def start(*a):
+        url = real(*a)
+        back = urlparse(parse_qs(urlparse(url).query)["redirect_uri"][0])
+        held.append(socket.create_connection((back.hostname, back.port)))
+        return url
+
+    monkeypatch.setattr(plan, "start_login", start)
+    sign_in(openai)
+    assert plan.status()["connected"]
 
 
 # -- answering through the plan -----------------------------------------------------

@@ -33,7 +33,7 @@ jobs:
           cd "$env:USERPROFILE\Downloads\奥创 test\OpenUltron-main"
           & .venv\Scripts\python.exe tests\windows\check_install.py
           $code = $LASTEXITCODE
-          "--- desktop-services.log"; Get-Content "$env:USERPROFILE\.openjarvis\desktop-services.log" -Tail 60
+          "--- desktop-services.log"; Get-Content "$env:USERPROFILE\.openjarvis\desktop-services.log" | Select-String -NotMatch "ultron/events" | Select-Object -Last 60
           "--- size (GB)"; [math]::Round((Get-ChildItem -Recurse -Force . | Measure-Object Length -Sum).Sum / 1GB, 1)
           exit $code
         env:

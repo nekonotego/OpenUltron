@@ -2,7 +2,128 @@
 
 <img src="assets/ultron-banner.png" alt="Open Ultron: the glowing red neural orb next to the word ULTRON" width="820">
 
-# Talk to your PC. It answers. Then it does the work.
+# Open Ultron, multilingual
+
+**Talk to your Windows PC in English, Chinese, Japanese or Spanish. It answers, and works in the background while you do something else.**
+
+English · [中文](README.zh.md)
+
+</div>
+
+A fork of [codeWithNitish01/OpenUltron](https://github.com/codeWithNitish01/OpenUltron) (Apache-2.0). First: how to install it and what this fork adds. The [original project's README](#the-original-project) follows below.
+
+## Install: three steps
+
+You need Windows 10 or 11, a microphone, about 12 GB of disk space and internet. No graphics card needed. **Nothing to install first, no account needed first.**
+
+1. **[Download the ZIP](https://github.com/nekonotego/OpenUltron/archive/refs/heads/main.zip)**, right-click it, **Extract All**.
+2. Open the extracted folder and double-click **`Setup Ultron.cmd`**. If Windows says it "protected your PC": **More info → Run anyway**.
+3. Wait (about 10 to 30 minutes, depending on your internet). Ultron's window opens by itself and guides you, in your Windows' language: choose an AI, teach it your voice.
+
+From then on, double-click **`Start Ultron.cmd`**. Try *"Ultron, what's the weather?"* or *"Ultron, open Notepad and write hello."*
+
+<details>
+<summary>Trouble, updating, uninstalling</summary>
+
+- **Setup failed:** `setup-ultron.log` in the folder says why. Double-click `Setup Ultron.cmd` again; it carries on.
+- **Update:** download the new ZIP, extract it, run its `Setup Ultron.cmd`. Your settings, voice and memory live in `%USERPROFILE%\.openjarvis` and stay.
+- **Uninstall:** right-click the tray icon to quit, delete the folder and `%USERPROFILE%\.openjarvis`. Node.js and Ollama are under Windows' Apps.
+- **It doesn't hear you:** `%USERPROFILE%\.openjarvis\desktop.log` names the microphone it uses.
+
+</details>
+
+## Choose its AI
+
+Setup installs a small free model on your PC (Ollama), so Ultron works at once, but it isn't very smart. Change it in the guide or under **Settings → AI**:
+
+| Way in | What you need | Cost |
+|---|---|---|
+| **ChatGPT plan** | Press **Continue with ChatGPT**; no key | Uses your plan's ChatGPT Work and Codex allowance, no extra bill |
+| **API key** | Paste it, press **Save and test** | The company's prices; NVIDIA and OpenRouter have free models |
+| **Ollama on this PC** | Nothing | Free; the conversation stays on the PC |
+
+Keys work for Claude, OpenAI, Gemini, DeepSeek, GLM, Kimi, Qwen, MiniMax, Grok, Mistral, Groq, OpenRouter, NVIDIA, or any OpenAI-compatible address.
+
+## What this fork adds
+
+### Language design
+
+| | Original | This fork |
+|---|---|---|
+| Hearing | English | English, Chinese, Japanese, Spanish; decided sentence by sentence, nothing to switch |
+| Answering | English | In the language you used, or always in one you pick |
+| Name | "Ultron" | "Ultron", "Hey Ultron", 奥创, 嘿奥创, 你好奥创 |
+| Voice | One English voice | A matching deep voice per language, even within one reply |
+| Saying yes | English, Hindi | All four languages, and the whole sentence must be a yes: "sí, pero…" isn't |
+| Risky buttons | English names | Delete, send, pay, install… recognized in all four languages |
+| Unsure what it heard | Acts anyway | Asks you to say it again |
+| Window | English | Guide and settings in four languages, following Windows |
+
+### Interface design
+
+| | |
+|---|---|
+| **Info bar** | Beside the orb on your desktop: what it does now, which step, how long. Red: working. Amber: waiting for your yes. Green: done. It never takes the keyboard or blocks a click, and never shows what is typed |
+| **First-run guide** | Choose an AI, how to talk, what it can do, your voice. No manual needed |
+| **AI panel** | Sign in, paste a key, list the models, test it, in one place. A saved key is never shown again |
+| **Voice panel** | Ultron's voice, any Edge voice, ElevenLabs or your own server, with a test button |
+| **Permissions** | What it does at once, asks first and refuses, readable in Settings |
+| **Usage** | Today's tokens and cost |
+
+<div align="center">
+<img src="assets/fork-info-bar.png" alt="The info bar while working, waiting for a yes, done and stopped" width="520">
+<br><br>
+<img src="assets/fork-guide.png" alt="The first-run guide: choose an AI, in English and Chinese" width="820">
+</div>
+
+### Hearing and speaking
+
+- An accurate model on an NVIDIA GPU, a small one on the CPU otherwise; it switches to the CPU by itself if the GPU fails.
+- Echo cancelling: talk over it without headphones.
+- Keeps the second before you started, so the first words aren't lost.
+- Waits longer when a sentence isn't finished; otherwise starts thinking after about 0.6 s and speaks from the first comma.
+- Voice ID: once it knows your voice, the TV and other people don't count.
+- Recovers when the microphone drops out. Dictation into any text box.
+
+### Working on your PC
+
+- **In the background:** clicks, types and scrolls in windows behind others, without your mouse. What can't be done there borrows the front for about half a second.
+- Right-click menus, drags, shortcuts, and Microsoft Store apps.
+- Works inside the Claude and ChatGPT apps for you; every send asks first.
+- "Stop" stops its hands as well as its voice; a new request replaces the old one.
+- Reads covered and minimized windows, with a model on your PC.
+
+### Safety
+
+- Sending, deleting, paying and installing ask first; password, code and card fields are refused.
+- Enter in a terminal, the Run box or Explorer asks first. The window you were asked about is the only one touched.
+- The AI, keys and sign-in can only be changed on the PC itself, not by a web page or a phone.
+- Bug-bounty recon is off by default (on in the original).
+- The full list (Chinese): [permissions.zh.md](src/ultron/permissions.zh.md).
+
+### How it is checked
+
+On real Windows machines at GitHub: [a clean install](.github/workflows/windows-install.yml), as a stranger would do it, and [its hands and the info bar](.github/workflows/windows-hands.yml).
+
+### What it can't do yet
+
+- Nothing in windows while the PC is locked or asleep; not in programs run as administrator, nor in most games.
+- Buttons without a name are found by a picture of that window, sent to NVIDIA or OpenRouter (only if you gave a key for one of them).
+- Pressing Enter inside Ultron's own browser doesn't ask first.
+- The Edge voices need internet.
+- The small local model often picks the wrong tool; use a bigger AI for anything complicated.
+
+The author's personal setup is kept apart, in [docs/my-setup.zh.md](docs/my-setup.zh.md) (Chinese). You don't need it.
+
+---
+
+# The original project
+
+> Everything below is from [codeWithNitish01/OpenUltron](https://github.com/codeWithNitish01/OpenUltron), written for the original. To install **this fork**, use the [three steps above](#install-three-steps); the commands below download the original.
+
+<div align="center">
+
+## Talk to your PC. It answers. Then it does the work.
 
 ### One free, open-source Windows app: a full voice assistant **and** Pilot, an AI that drives your PC by voice. A free alternative to OpenAI's Skydive.
 

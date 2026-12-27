@@ -83,6 +83,8 @@ def test_stream_asks_for_usage_and_records_it(monkeypatch):
         return Resp()
 
     monkeypatch.setattr(b.httpx, "stream", stream)
+    chosen = {"provider": "claude", "model": "", "base": ""}
+    monkeypatch.setattr(b.llm, "choice", lambda: chosen)
     monkeypatch.setattr(
         b,
         "_endpoint",

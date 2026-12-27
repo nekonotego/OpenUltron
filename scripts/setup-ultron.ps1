@@ -12,7 +12,9 @@ function Install-WithWinget($id, $name, $page) {
         throw "Please install $name from $page , then run Setup again."
     }
     winget install -e --id $id --accept-source-agreements --accept-package-agreements --silent
-    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User") + ";" + $env:Path
+    # Each folder once: a PATH over 8191 characters makes cmd find nothing at all.
+    $all = [Environment]::GetEnvironmentVariable("Path", "Machine"), [Environment]::GetEnvironmentVariable("Path", "User"), $env:Path
+    $env:Path = (($all -join ";").Split(";") | Where-Object { $_ } | Select-Object -Unique) -join ";"
 }
 $failed = $false
 try {
