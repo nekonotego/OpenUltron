@@ -123,7 +123,7 @@ def _vram_mb() -> tuple[int, int] | None:
         return None
 
 
-# Speech model by free GPU memory at start (UE5 or a game may be holding most of it).
+# Speech model by free GPU memory at start (a game or 3D editor may be holding most of it).
 # large-v3-turbo in int8_float16 needs about 1 GB plus working room.
 _TURBO_FREE_MB = 2500
 _GPU_FREE_MB = 900  # below this even "small" would fight the other app: use the CPU
@@ -1849,7 +1849,11 @@ class Widget:
             self.root.destroy()
             return
         self._pill_frame()
-        self._bar_frame()
+        try:
+            self._bar_frame()
+        except Exception:  # the bar must never freeze the orb
+            log.exception("Info bar not drawn")
+            self.app.activity = {}
         self.tick += 1
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
@@ -1983,7 +1987,7 @@ class UltronApp:
                         if self.icon is not None:
                             self.icon.notify(ev["text"][:250], "Ultron")
             except Exception:
-                pass
+                self.activity = {}  # the server is gone: so is what it was doing
             # the float, Pilot's pill and the info bar follow quickly
             busy = self.activity.get("state")
             time.sleep(0.4 if busy else 1)

@@ -149,17 +149,21 @@ _PAGE = (
 def start_login(another_account: bool = False) -> str:
     """Wait for the browser on a free port of this PC and return the page to open."""
     cancel_login()
+    if another_account:  # end the old sign-in at OpenAI too, not only here
+        sign_out()
     saved = _load()
     if another_account:  # each account has its own registration at OpenAI
         for k in ("client_id", "subject", "email"):
             saved.pop(k, None)
-        _forget_tokens(saved)
+        _store(saved)
     if not saved.get("ext_agent_host_id"):  # this PC's fixed, meaningless id
         saved["ext_agent_host_id"] = f"urn:uuid:{uuid.uuid4()}"
         _store(saved)
     state, nonce, verifier = (secrets.token_urlsafe(48) for _ in range(3))
 
     class Callback(BaseHTTPRequestHandler):
+        timeout = 5  # a connection that says nothing must not block the real one
+
         def do_GET(self) -> None:  # noqa: N802
             url = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -168,13 +172,14 @@ def start_login(another_account: bool = False) -> str:
                 self.send_error(404)  # another page knocking: keep waiting
                 return
             try:
-                _finish(q, saved, redirect, verifier, nonce)
+                _finish(q, saved, redirect, verifier, nonce, server)
                 _LOGIN.update(state="done", error="")
                 said = "Signed in. 登录好了。"
             except Exception as exc:
                 logger.warning("ChatGPT sign-in failed: %s", type(exc).__name__)
                 error = exc.kind if isinstance(exc, PlanError) else "failed"
-                _LOGIN.update(state="error", error=error)
+                if _LOGIN["server"] is server:
+                    _LOGIN.update(state="error", error=error)
                 said = "Not signed in. 没有登录成功。"
             page = _PAGE.format(said).encode()
             self.send_response(200)
@@ -225,7 +230,12 @@ def cancel_login() -> None:
 
 
 def _finish(
-    q: dict[str, str], saved: dict[str, Any], redirect: str, verifier: str, nonce: str
+    q: dict[str, str],
+    saved: dict[str, Any],
+    redirect: str,
+    verifier: str,
+    nonce: str,
+    server: HTTPServer,
 ) -> None:
     """The browser came back: trade the one-time code for tokens and check them."""
     if q.get("error"):
@@ -236,7 +246,7 @@ def _finish(
         raise PlanError("failed", "no client id was issued")
     if known and issued and issued != known:
         raise PlanError("failed", "a different client id came back")
-    saved["client_id"] = client_id
+    saved.update(_load(), client_id=client_id)  # tokens may have renewed meanwhile
     _store(saved)  # kept even if the next step fails: OpenAI has registered it
     r = httpx.post(
         TOKEN,
@@ -256,6 +266,8 @@ def _finish(
     if saved.get("subject") and saved["subject"] != claims["sub"]:
         raise PlanError("other_account")  # "Use another account" registers it
     with _LOCK:
+        if _LOGIN["server"] is not server:  # cancelled or signed out meanwhile
+            raise PlanError("declined")
         saved.update(subject=claims["sub"], email=claims.get("email", ""))
         _keep_tokens(saved, got)
     if PLAN_SCOPE not in saved["scopes"]:

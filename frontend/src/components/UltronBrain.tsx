@@ -16,12 +16,12 @@ type Model = { id: string; label: string };
 const EN = {
   ai: 'AI', free: 'Free combo (OmniRoute)', plan: 'Sign in: ChatGPT plan', keys: 'API key', local: 'On this PC, or your own address',
   planNote: 'Uses the ChatGPT Work and Codex usage included in your plan. No API key and no extra bill; Ultron can’t see your chats.',
-  waiting: 'Finish signing in on the page that opened in your browser…', cancel: 'Not now',
+  waiting: 'Finish signing in on the page that opened in your browser…',
   using: 'Using ChatGPT plan', manage: 'Manage usage', out: 'Sign out', other: 'Use another account',
   key: 'API key', saved: 'saved (type to replace, "-" to remove)', get: 'Get a key', address: 'Address',
   model: 'Model', auto: 'Default', list: 'Show the models I can use', type: 'type a model name',
   save: 'Save', test: 'Save and test', saving: 'Saving…', testing: 'Asking it a question…', done: 'Saved. Used from your next sentence.',
-  ok: 'Works, tools included', bad: 'Doesn’t work', noList: 'No list', pc: 'These settings are on the PC: open this window there.',
+  ok: 'Works, tools included', bad: 'Doesn’t work', noList: 'No list',
   welcome: 'You’re using your ChatGPT plan', welcomeText: 'What you ask Ultron now counts toward your ChatGPT plan. You can see and limit it in ChatGPT’s settings, under Usage.', got: 'Got it',
   revoked: 'Signed out here, but ChatGPT didn’t confirm. You can also disconnect Ultron in ChatGPT’s settings.',
   errors: { declined: 'You chose not to connect.', no_plan_permission: 'Signed in, but without permission to use your plan. Try again and allow it.', other_account: 'That’s a different ChatGPT account. Press “Use another account”.', timeout: 'That took too long. Try again.', failed: 'Signing in didn’t work. Try again.' } as Record<string, string>,
@@ -29,22 +29,50 @@ const EN = {
 const ZH: typeof EN = {
   ai: '用哪个 AI', free: '免费组合（OmniRoute）', plan: '登录：ChatGPT 套餐', keys: 'API 密钥', local: '本机模型或自己的地址',
   planNote: '用的是你套餐里 ChatGPT Work 和 Codex 的额度。不用 API 密钥，不另外收费；Ultron 看不到你的聊天。',
-  waiting: '请在浏览器打开的页面里完成登录…', cancel: '先不登录',
+  waiting: '请在浏览器打开的页面里完成登录…',
   using: '正在使用 ChatGPT 套餐', manage: '管理使用量', out: '退出登录', other: '换一个账号',
   key: 'API 密钥', saved: '已保存（输入新的会替换，填 - 删除）', get: '去拿密钥', address: '地址',
   model: '模型', auto: '默认', list: '列出我能用的模型', type: '输入模型名',
   save: '保存', test: '保存并测试', saving: '正在保存…', testing: '正在问它一个问题…', done: '已保存，下一句话就用它。',
-  ok: '可以用，工具也能用', bad: '不能用', noList: '拿不到列表', pc: '这些设置在电脑上，请在电脑的窗口里打开。',
+  ok: '可以用，工具也能用', bad: '不能用', noList: '拿不到列表',
   welcome: '正在使用你的 ChatGPT 套餐', welcomeText: '从现在起，你问 Ultron 的内容会计入 ChatGPT 套餐的使用量。可以在 ChatGPT 设置的「使用量」里查看和限制。', got: '知道了',
   revoked: '这里已退出，但 ChatGPT 那边没有确认。也可以在 ChatGPT 的设置里断开 Ultron。',
   errors: { declined: '你选择了不连接。', no_plan_permission: '登录了，但没有允许使用套餐。请再试一次并点允许。', other_account: '这是另一个 ChatGPT 账号。请点「换一个账号」。', timeout: '等太久了，请再试一次。', failed: '登录没有成功，请再试一次。' },
 };
 
+const JA: typeof EN = {
+  ai: '使う AI', free: '無料の組み合わせ（OmniRoute）', plan: 'ログイン：ChatGPT プラン', keys: 'API キー', local: 'この PC、または自分のアドレス',
+  planNote: 'プランに含まれる ChatGPT Work と Codex の利用枠を使います。API キーも追加料金も不要。Ultron にチャットは見えません。',
+  waiting: 'ブラウザーで開いたページでログインしてください…',
+  using: 'ChatGPT プランを使用中', manage: '使用状況を管理', out: 'ログアウト', other: '別のアカウントを使う',
+  key: 'API キー', saved: '保存済み（入力で置き換え、「-」で削除）', get: 'キーを取得', address: 'アドレス',
+  model: 'モデル', auto: '標準', list: '使えるモデルを表示', type: 'モデル名を入力',
+  save: '保存', test: '保存してテスト', saving: '保存中…', testing: '質問してみています…', done: '保存しました。次の発言から使います。',
+  ok: '使えます（ツールも可）', bad: '使えません', noList: '一覧を取得できません',
+  welcome: 'ChatGPT プランを使用しています', welcomeText: 'これから Ultron への質問は ChatGPT プランの使用量に含まれます。ChatGPT の設定の「使用状況」で確認や制限ができます。', got: 'わかりました',
+  revoked: 'ここではログアウトしましたが、ChatGPT 側の確認がありません。ChatGPT の設定からも Ultron を切断できます。',
+  errors: { declined: '接続しないことを選びました。', no_plan_permission: 'ログインしましたが、プランの使用が許可されていません。もう一度試して許可してください。', other_account: '別の ChatGPT アカウントです。「別のアカウントを使う」を押してください。', timeout: '時間切れです。もう一度試してください。', failed: 'ログインできませんでした。もう一度試してください。' },
+};
+const ES: typeof EN = {
+  ai: 'IA', free: 'Combinación gratuita (OmniRoute)', plan: 'Entrar: plan de ChatGPT', keys: 'Clave API', local: 'En este PC, o su propia dirección',
+  planNote: 'Usa la cuota de ChatGPT Work y Codex incluida en su plan. Sin clave API ni cargos extra; Ultron no ve sus chats.',
+  waiting: 'Termine de entrar en la página que se abrió en el navegador…',
+  using: 'Usando el plan de ChatGPT', manage: 'Gestionar uso', out: 'Cerrar sesión', other: 'Usar otra cuenta',
+  key: 'Clave API', saved: 'guardada (escriba para cambiarla, «-» para borrarla)', get: 'Obtener una clave', address: 'Dirección',
+  model: 'Modelo', auto: 'Predeterminado', list: 'Ver los modelos que puedo usar', type: 'escriba el nombre de un modelo',
+  save: 'Guardar', test: 'Guardar y probar', saving: 'Guardando…', testing: 'Haciéndole una pregunta…', done: 'Guardado. Se usa desde su próxima frase.',
+  ok: 'Funciona, herramientas incluidas', bad: 'No funciona', noList: 'Sin lista',
+  welcome: 'Está usando su plan de ChatGPT', welcomeText: 'Lo que pida a Ultron cuenta ahora en el uso de su plan de ChatGPT. Puede verlo y limitarlo en los ajustes de ChatGPT, en Uso.', got: 'Entendido',
+  revoked: 'Sesión cerrada aquí, pero ChatGPT no lo confirmó. También puede desconectar Ultron en los ajustes de ChatGPT.',
+  errors: { declined: 'Eligió no conectar.', no_plan_permission: 'Entró, pero sin permiso para usar su plan. Inténtelo de nuevo y permítalo.', other_account: 'Es otra cuenta de ChatGPT. Pulse «Usar otra cuenta».', timeout: 'Tardó demasiado. Inténtelo de nuevo.', failed: 'No se pudo entrar. Inténtelo de nuevo.' },
+};
+const TEXT: Record<UiLang, typeof EN> = { en: EN, zh: ZH, ja: JA, es: ES };
+
 const LOCAL = ['ollama', 'custom'];
 const row = { display: 'flex', gap: 8 } as const;
 
 export function UltronBrain({ lang }: { lang: UiLang }) {
-  const T = lang === 'zh' ? ZH : EN;
+  const T = TEXT[lang];
   const [s, setS] = useState<State | null>(null);
   const [key, setKey] = useState('');
   const [models, setModels] = useState<Model[]>([]);
@@ -64,8 +92,12 @@ export function UltronBrain({ lang }: { lang: UiLang }) {
   }, []);
 
   useEffect(() => {
-    call('').then(setS).catch(() => setNote(T.pc));
-  }, [call, T.pc]);
+    // The first start takes a while: keep asking until the server answers.
+    let id = 0;
+    const load = () => void call('').then(setS).catch(() => { id = window.setTimeout(load, 2000); });
+    load();
+    return () => window.clearTimeout(id);
+  }, [call]);
 
   // While the browser page is open, watch for the sign-in to finish.
   const waiting = s?.chatgpt.login === 'waiting';
@@ -87,7 +119,7 @@ export function UltronBrain({ lang }: { lang: UiLang }) {
     return () => window.clearInterval(id);
   }, [waiting, call]);
 
-  if (!s) return note ? <small>{note}</small> : null;
+  if (!s) return <small>…</small>;
   const p = s.providers.find((x) => x.id === s.provider);
   const plan = s.chatgpt;
   const isPlan = s.provider === 'chatgpt';

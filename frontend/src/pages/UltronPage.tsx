@@ -79,10 +79,20 @@ type Settings = {
   orb: 'neural' | 'classic'; // neural = v3 particle orb (WebGL), classic = filament web
 };
 
+/** The window starts in the language of the browser (= Windows'), changeable in Settings. */
+function browserLang(): Settings['lang'] {
+  const l = navigator.language.toLowerCase();
+  if (l.startsWith('zh')) return 'zh-CN';
+  if (l.startsWith('ja')) return 'ja-JP';
+  if (l.startsWith('es')) return 'es-ES';
+  if (l.startsWith('hi')) return 'hi-IN';
+  return l === 'en-gb' ? 'en-GB' : l === 'en-in' ? 'en-IN' : 'en-US';
+}
+
 const DEFAULTS: Settings = {
   accent: 'ultron',
   ears: 'desktop',
-  lang: 'zh-CN', // this fork: Chinese first
+  lang: browserLang(),
   engine: 'ultron',
   browserVoice: '',
   kokoroVoice: 'bm_george',
@@ -166,7 +176,7 @@ function systemPrompt(s: Settings): string {
     'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
     'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. ' +
     // Without this it gave that line to every question about OmniRoute, models or speed.
-    'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
+    'Questions about your setup are not that question: say plainly that you run on the AI the user chose in Settings, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
     `${language} ${length} Never use markdown, lists, code blocks or emoji. ` +
@@ -1779,7 +1789,7 @@ export function UltronPage() {
         </div>
       )}
 
-      {tour !== null && <UltronTour key={tour} start={tour} onClose={closeTour} />}
+      {tour !== null && <UltronTour key={tour} start={tour} lang={uiLang(settings.lang)} onClose={closeTour} />}
       {support && tour === null && (
         <div className="jv-scrim jv-tour-scrim" onClick={closeSupport}>
           <section className="jv-panel jv-support" role="dialog" aria-label="Support Ultron" onClick={(e) => e.stopPropagation()}>
@@ -2395,19 +2405,20 @@ const CSS = `
 .jv-actions time{font-size:12px}
 .jv-actions code{font:12px/1.4 "Cascadia Mono",Consolas,monospace;color:var(--text,#cfe)}
 .jv-drawer h2{margin:0;font:600 13px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.3em;text-transform:uppercase;color:var(--acc)}
-.jv-drawer label,.jv-drawer fieldset{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;border:0;font-size:14px;color:var(--muted)}
+.jv-form{display:flex;flex-direction:column;gap:14px}
+:is(.jv-drawer,.jv-form) label,:is(.jv-drawer,.jv-form) fieldset{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;border:0;font-size:14px;color:var(--muted)}
 .jv-drawer legend{margin-bottom:8px}
 .jv-drawer output{float:right;color:var(--text)}
-.jv-drawer select,.jv-drawer label>input:not([type]),.jv-drawer label>input[type=password]{height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:#0a1a22;color:var(--text);font-size:15px}
-.jv-drawer input[type=range]{accent-color:var(--acc);height:28px}
+:is(.jv-drawer,.jv-form) select,:is(.jv-drawer,.jv-form) label>input:not([type]),:is(.jv-drawer,.jv-form) label>input[type=password]{height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:#0a1a22;color:var(--text);font-size:15px}
+:is(.jv-drawer,.jv-form) input[type=range]{accent-color:var(--acc);height:28px}
 .jv-check{flex-direction:row!important;align-items:center;gap:12px!important;min-height:44px;color:var(--text)!important}
 .jv-check input{width:20px;height:20px;accent-color:var(--acc)}
 .jv-swatches{display:flex;gap:12px}
 .jv-swatches button{width:44px;height:44px;border-radius:50%;border:2px solid transparent;background:var(--sw);cursor:pointer;box-shadow:0 0 12px color-mix(in srgb,var(--sw) 50%,transparent)}
 .jv-swatches button.on{border-color:#fff}
 .jv-reset{height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--muted);cursor:pointer}
-.jv-drawer .jv-reset,.jv-drawer select{flex-shrink:0}
-.jv-drawer small a{color:var(--acc);text-decoration:underline}
+:is(.jv-drawer,.jv-form) .jv-reset,:is(.jv-drawer,.jv-form) select{flex-shrink:0}
+:is(.jv-drawer,.jv-form) small a{color:var(--acc);text-decoration:underline}
 .jv-reset:hover{color:var(--text);border-color:var(--acc)}
 .jv-tour-scrim{justify-content:center;align-items:center;z-index:20;background:rgba(0,0,0,.6)}
 .jv-tour{width:min(560px,calc(100% - 32px));max-height:calc(100% - 48px);overflow-y:auto;gap:12px;padding:24px 28px;font-size:15px;line-height:1.55;color:var(--text)}

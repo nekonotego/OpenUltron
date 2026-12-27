@@ -1,0 +1,40 @@
+# A stranger's PC: download, extract, double-click Setup. Ultron must come up and answer.
+name: windows-install
+on:
+  push:
+    branches: [zh-voice, main]
+    paths: ["*.cmd", scripts/setup-ultron.ps1, configs/ultron/cloud-keys.example.env, pyproject.toml, uv.lock, frontend/package-lock.json, tests/windows/check_install.py, .github/workflows/windows-install.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # As the ZIP gives it, in a folder with spaces and Chinese, on a PC without Node.
+      - shell: pwsh
+        run: |
+          $to = "$env:USERPROFILE\Downloads\奥创 test\OpenUltron-main"
+          New-Item -ItemType Directory -Force $to | Out-Null
+          git archive --format=zip -o "$env:TEMP\u.zip" HEAD
+          Expand-Archive "$env:TEMP\u.zip" $to
+          Rename-Item "C:\Program Files\nodejs" "nodejs-hidden"
+      - name: Setup
+        shell: cmd
+        run: |
+          chcp 65001 >nul
+          cd /d "%USERPROFILE%\Downloads\奥创 test\OpenUltron-main"
+          call "Setup Ultron.cmd" <nul
+      - name: Check
+        shell: pwsh
+        run: |
+          cd "$env:USERPROFILE\Downloads\奥创 test\OpenUltron-main"
+          & .venv\Scripts\python.exe tests\windows\check_install.py
+          $code = $LASTEXITCODE
+          "--- desktop-services.log"; Get-Content "$env:USERPROFILE\.openjarvis\desktop-services.log" -Tail 60
+          "--- size (GB)"; [math]::Round((Get-ChildItem -Recurse -Force . | Measure-Object Length -Sum).Sum / 1GB, 1)
+          exit $code
+        env:
+          PYTHONUTF8: "1"

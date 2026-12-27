@@ -88,9 +88,15 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
         model = now["model"] or llm.PROVIDERS[name].model
     return (
         f"{llm.base_of(name, now['base'])}/chat/completions",
-        {"Authorization": f"Bearer {llm.key_of(name)}"},
+        # An empty key would be an illegal header: Ollama and some servers need none.
+        {"Authorization": f"Bearer {key}"} if (key := llm.key_of(name)) else {},
         model,
     )
+
+
+def _takes_no_thinking() -> bool:
+    """OmniRoute and Ollama understand reasoning_effort "none"; others may refuse it."""
+    return llm.choice()["provider"] in ("", "ollama")
 
 
 def _plan_trouble(kind: str) -> str:
@@ -122,8 +128,7 @@ _PLAN_TROUBLE = {
 }
 
 
-LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
-LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
+LOCAL_URL, LOCAL_MODEL = llm.OLLAMA, llm.LOCAL_MODEL
 
 _YES = re.compile(
     r"^\s*(yes|yeah|yep|yup|ok(ay)?|sure|send( it| now)?|go ahead|confirm(ed)?|do it|"
@@ -661,6 +666,7 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
             "model": LOCAL_MODEL,
             "messages": [m for m in messages if m.get("role") != "tool"],
             "max_tokens": 700,
+            "reasoning_effort": "none",  # thinking would use up the 700
         },
         timeout=120,
     )
@@ -686,7 +692,7 @@ def _chat(
         "messages": messages,
         "max_tokens": max_tokens,
     }
-    if not headers:  # OmniRoute; providers differ on reasoning_effort, so only there
+    if _takes_no_thinking():
         body["reasoning_effort"] = "none"
     if tools:
         body["tools"] = _tools()
@@ -726,7 +732,7 @@ def _stream_request(
         "stream": True,
         "tools": tools,
     }
-    if headers:  # a provider directly: some reject reasoning_effort
+    if not _takes_no_thinking():
         body.pop("reasoning_effort")
         fit_for_provider(url, body)
         # Token counts in the last chunk, for "how much have you used" (usage_meter).

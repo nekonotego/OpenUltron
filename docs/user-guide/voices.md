@@ -8,7 +8,7 @@ It is saved in `~/.openjarvis/voice.json`.
 |---|---|
 | **Ultron** (default) | A deep Edge neural voice with a metallic effect. Chinese, Japanese, Spanish, Korean and Hindi sentences get a matching male voice. |
 | **Edge neural voices** | Any of Microsoft Edge's free online voices, one per language (English, 中文, 日本語, Español; Korean and Hindi stay on Auto). |
-| **My own TTS server** | Any server with an OpenAI-style `/v1/audio/speech` endpoint, such as Shengfang or another local TTS. |
+| **My own TTS server** | Any server with an OpenAI-style `/v1/audio/speech` endpoint, on this PC or elsewhere. |
 | **ElevenLabs** | An ElevenLabs voice ID and API key. |
 
 The language of each sentence is worked out from its text, so a reply that mixes languages is read

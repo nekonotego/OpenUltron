@@ -31,7 +31,17 @@ class Provider(NamedTuple):
     key_page: str = ""  # where you get a key
 
 
-_OLLAMA = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+def _ollama() -> str:
+    """Ollama's address. OLLAMA_HOST is Ollama's own setting, where "0.0.0.0" (listen
+    everywhere) and addresses without http:// or a port are normal."""
+    raw = os.environ.get("OLLAMA_HOST", "").strip() or "127.0.0.1"
+    u = urlparse(raw if "://" in raw else f"http://{raw}")
+    host = "127.0.0.1" if u.hostname in (None, "0.0.0.0", "::") else u.hostname
+    return f"{u.scheme}://{f'[{host}]' if ':' in host else host}:{u.port or 11434}"
+
+
+OLLAMA = _ollama()
+LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")  # Setup gets it
 # Defaults checked 2026-12-16; models come and go, so the window lists the company's
 # own current models instead of names written here.
 PROVIDERS: dict[str, Provider] = {
@@ -123,7 +133,9 @@ PROVIDERS: dict[str, Provider] = {
         "NVIDIA (free key)",
         "https://build.nvidia.com",
     ),
-    "ollama": Provider(f"{_OLLAMA}/v1", "", "", "Ollama (on this PC, private)"),
+    "ollama": Provider(
+        f"{OLLAMA}/v1", "", LOCAL_MODEL, "Ollama (on this PC, free and private)"
+    ),
     "custom": Provider("", "ULTRON_API_KEY", "", "Any OpenAI-compatible address"),
 }
 # "" / "omniroute" = the free OmniRoute combo, upstream's default.

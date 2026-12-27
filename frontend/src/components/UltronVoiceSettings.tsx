@@ -4,7 +4,7 @@ import { hub } from '../lib/phone';
 
 /**
  * Which voice the PC speaks with (src/ultron/ultron_voice.py): Ultron's own, any Edge neural voice
- * per language, your own TTS server (Shengfang or any OpenAI-style /v1/audio/speech), or ElevenLabs.
+ * per language, your own TTS server (any OpenAI-style /v1/audio/speech), or ElevenLabs.
  * Saved on the PC, so the desktop app's wake-word voice and Telegram voice notes use it too.
  */
 type Provider = 'ultron' | 'edge' | 'custom' | 'elevenlabs' | 'sbv2';
@@ -146,7 +146,7 @@ export function UltronVoiceSettings() {
         <select value={v.provider} onChange={(e) => set({ provider: e.target.value as Provider })}>
           <option value="ultron">Ultron (deep, metallic; matching voice in each language)</option>
           <option value="edge">Edge neural voices (free; pick one per language)</option>
-          <option value="custom">My own TTS server (Shengfang, or any /v1/audio/speech)</option>
+          <option value="custom">My own TTS server (any /v1/audio/speech)</option>
           <option value="elevenlabs">ElevenLabs (API key)</option>
           <option value="sbv2">Style-Bert-VITS2 on this PC (started when needed)</option>
         </select>

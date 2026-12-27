@@ -1,14 +1,24 @@
-﻿# One-click setup for the multilingual Ultron fork (Windows PowerShell 5.1+).
+﻿# One-click setup for Ultron (Windows PowerShell 5.1+).
 # Installs uv and Node.js if missing, the Python and UI dependencies, creates
 # %USERPROFILE%\.openjarvis\cloud-keys.env from the template (never overwrites
 # yours), then starts Ultron. It never reads or prints your API key.
 $ErrorActionPreference = "Stop"
-Set-Location (Split-Path $PSScriptRoot -Parent)
+Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 $log = Join-Path $PWD "setup-ultron.log"
 Start-Transcript -Path $log -Append | Out-Null
 function Say($m) { Write-Host "`n== $m" -ForegroundColor Cyan }
+function Install-WithWinget($id, $name, $page) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        throw "Please install $name from $page , then run Setup again."
+    }
+    winget install -e --id $id --accept-source-agreements --accept-package-agreements --silent
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User") + ";" + $env:Path
+}
 $failed = $false
 try {
+    $free = [math]::Round((Get-Item -LiteralPath $PWD.Path).PSDrive.Free / 1GB)
+    if ($free -lt 12) { throw "Ultron needs about 12 GB of free disk space; this drive has $free GB." }
+
     Say "1/5 uv"
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
         Say "Installing uv (Python package manager)"
@@ -49,8 +59,7 @@ try {
     }
     if (-not $ok) {
         Say "Installing Node.js LTS with winget"
-        winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements --silent
-        $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+        Install-WithWinget "OpenJS.NodeJS.LTS" "Node.js 22 or newer" "https://nodejs.org"
     }
     node -v
 
@@ -61,14 +70,13 @@ try {
     Pop-Location
     if ($rc -ne 0) { throw "npm install failed" }
 
-    # Seeing the screen ("what does ChatGPT say?") needs a small local vision model:
-    # screenshots never leave the PC. Ollama runs it; it stays in the tray.
-    # A failure here never stops the setup: Ultron works without it, only blind.
-    Say "Local vision model (Ollama, about 3 GB the first time)"
+    # The free model on this PC: Ultron's AI until you choose another, and its eyes for
+    # "what's on my screen" (screenshots never leave the PC). Ollama runs it.
+    # A failure here never stops the setup: Ultron works with a ChatGPT plan or a key.
+    Say "Free local AI (Ollama, about 3 GB the first time)"
     try {
         if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
-            winget install -e --id Ollama.Ollama --accept-source-agreements --accept-package-agreements --silent
-            $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+            Install-WithWinget "Ollama.Ollama" "Ollama" "https://ollama.com/download"
             $local = Join-Path $env:LOCALAPPDATA "Programs\Ollama"
             if (Test-Path (Join-Path $local "ollama.exe")) { $env:Path = "$local;$env:Path" }
         }
@@ -81,12 +89,12 @@ try {
             }
             $vision = if ($env:ULTRON_VISION_MODEL) { $env:ULTRON_VISION_MODEL } else { "qwen3.5:2b" }
             ollama pull $vision
-            if ($LASTEXITCODE -ne 0) { Write-Host "Vision model not downloaded; Ultron can't see the screen yet." -ForegroundColor Yellow }
+            if ($LASTEXITCODE -ne 0) { Write-Host "Local AI not downloaded: choose another AI in Ultron's window. It can't see the screen yet." -ForegroundColor Yellow }
         } else {
-            Write-Host "Ollama not installed; Ultron can't see the screen yet." -ForegroundColor Yellow
+            Write-Host "Ollama not installed: choose another AI in Ultron's window. It can't see the screen yet." -ForegroundColor Yellow
         }
     } catch {
-        Write-Host "Vision setup skipped: $_" -ForegroundColor Yellow
+        Write-Host "Local AI skipped: $_" -ForegroundColor Yellow
     }
 
     Say "5/5 Settings"
@@ -94,11 +102,14 @@ try {
     New-Item -ItemType Directory -Force $cfgDir | Out-Null
     $keys = Join-Path $cfgDir "cloud-keys.env"
     if (-not (Test-Path $keys)) {
-        Copy-Item "configs\ultron\cloud-keys.zh.example.env" $keys
+        # The language of this Windows first, then the others Ultron speaks.
+        $mine = (Get-UICulture).TwoLetterISOLanguageName
+        $langs = (@($mine, "en", "zh", "ja", "es") | Where-Object { $_ -in "en", "zh", "ja", "es" } | Select-Object -Unique) -join ","
+        $template = [IO.File]::ReadAllText((Join-Path $PWD.Path "configs\ultron\cloud-keys.example.env"))
+        [IO.File]::WriteAllText($keys, ($template -replace "(?m)^ULTRON_LANGS=[a-z,]*", "ULTRON_LANGS=$langs"))
         Write-Host "Created $keys"
     }
-    Write-Host "Choose Ultron's AI in its window: Settings > AI." -ForegroundColor Yellow
-    Write-Host "Sign in with your ChatGPT plan (no key), or paste an API key. A free key: build.nvidia.com" -ForegroundColor Yellow
+    Write-Host "Ultron's window opens with a short guide: choose an AI (ChatGPT plan, API key, or the free one on this PC)." -ForegroundColor Yellow
 
     Say "Starting Ultron"
     Start-Process -FilePath (Join-Path $PWD "Start Ultron.cmd") -WorkingDirectory $PWD

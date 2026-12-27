@@ -5,7 +5,7 @@ Which voice speaks is set in ~/.openjarvis/voice.json (the HUD's voice settings 
 * ``ultron``     - the default: a deep Edge neural voice plus a metallic, layered effect,
                    with a matching male voice for Chinese, Japanese, Spanish, Korean and Hindi;
 * ``edge``       - any Microsoft Edge neural voice (free, online), one per language;
-* ``custom``     - your own TTS server (Shengfang or any other) with an OpenAI-style
+* ``custom``     - your own TTS server, any with an OpenAI-style
                    ``/v1/audio/speech`` endpoint; ULTRON_TTS_URL overrides its address;
 * ``elevenlabs`` - an ElevenLabs voice (needs an API key).
 
@@ -137,7 +137,7 @@ def settings() -> dict[str, Any]:
                 if isinstance(part.get(k), str):
                     out[group][k] = part[k].strip()[:500]
     url = os.environ.get("ULTRON_TTS_URL", "").strip()
-    if url:  # set outside the app (e.g. Shengfang's installer): use that server
+    if url:  # set outside the app (e.g. by a TTS app's installer): use that server
         out["custom"]["url"] = url
         if not saved.get("provider"):
             out["provider"] = "custom"
@@ -279,7 +279,7 @@ def _edge(text: str, voice: str, rate: str = "+0%", pitch: str = "+0Hz") -> byte
 
 
 def _custom(text: str, c: dict[str, str], lang: str) -> bytes:
-    """An OpenAI-style /v1/audio/speech server: Shengfang, or any other."""
+    """An OpenAI-style /v1/audio/speech server."""
     import httpx
 
     if not c["url"]:
