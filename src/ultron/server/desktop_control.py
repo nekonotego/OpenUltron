@@ -1211,8 +1211,17 @@ _POINT = (
 )
 
 
-def _locate(win: Any, target: str, behind: bool = False) -> tuple[int, int] | None:
-    """Screen point of a described target, by sight. Free vision models can't place
+_POINT_SHARP = (
+    "This is a {w} x {h} pixel screenshot of one window. Small numbered red tags mark the "
+    'things Windows knows can be clicked. Find: "{t}". Reply with one line only. If it has a '
+    "tag: the tag's number. If it has none (a cell, a drawing, a picture): the pixel at its "
+    "centre and the words written on it, as x,y words. If it isn't there: NONE."
+)
+
+
+def _locate(win: Any, target: str, behind: bool = False) -> tuple | None:
+    """Screen point of a described target, by sight, with the words on it when the AI you
+    chose found it outside Windows' own list. Free vision models can't place
     pixels (1-3 of 12 hits) but can read a number: so every clickable control Windows
     knows, named or not, gets a numbered tag on the screenshot ("set of marks") and the
     model names the tag. Only this window's picture is sent, never logged."""
@@ -1259,8 +1268,17 @@ def _locate(win: Any, target: str, behind: bool = False) -> tuple[int, int] | No
         img = img.resize((round(img.width * k), round(img.height * k)))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=85)
-    said = vision_mode.look(
-        base64.b64encode(buf.getvalue()).decode(),
+    picture = base64.b64encode(buf.getvalue()).decode()
+    ask = _POINT_SHARP.format(w=img.width, h=img.height, t=target)
+    said = vision_mode.chosen(picture, ask)
+    spot = re.match(r"\s*\(?(\d+)\s*,\s*(\d+)\)?[\s,:]*(.*)", said)
+    if spot:
+        x, y = int(spot[1]), int(spot[2])
+        if not (0 <= x < img.width and 0 <= y < img.height):
+            return None
+        return round(x / k) + box[0], round(y / k) + box[1], spot[3].strip()[:80]
+    said = said or vision_mode.look(
+        picture,
         target,
         prompt=_POINT.format(t=target),
         local=False,
@@ -1289,6 +1307,8 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
     at = _locate(win, target, True) if behind else _locate(win, target)
     if at is None:
         return f"I looked but couldn't see “{target}” in {win.Name}."
+    x, y, *words = at
+    at = (x, y)
     payload = {
         "name": target,
         **_hold(win, args),
@@ -1307,6 +1327,9 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         ),
         "",
     )
+    # Outside Windows' list only the picture tells: "the blue button" that says "Buy".
+    if not real and words and _RISKY.search(words[0]):
+        real = words[0]
     if real:
         payload["name"] = target = real
     if _RISKY.search(target):

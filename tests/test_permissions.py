@@ -59,6 +59,8 @@ def desktop(monkeypatch):
 
 
 def test_every_tool_is_documented(desktop):
+    from ultron.server import table_control
+
     listed = set(re.findall(r"`([a-z_]+)`", permissions.text()))
     tools = {t["function"]["name"] for t in ultron_brain.TOOLS}
     for m in (
@@ -69,6 +71,7 @@ def test_every_tool_is_documented(desktop):
         pc_control,
         self_dev,
         sentinel_mode,
+        table_control,
     ):
         tools |= {t["function"]["name"] for t in m.TOOLS}
     assert tools - listed == set()  # new tool: say what it may do

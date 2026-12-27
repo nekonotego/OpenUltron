@@ -90,7 +90,9 @@ Keys work for Claude, OpenAI, Gemini, DeepSeek, GLM, Kimi, Qwen, MiniMax, Grok, 
 - **In the background:** clicks, types and scrolls in windows behind others, without your mouse. What can't be done there borrows the front for about half a second.
 - Right-click menus, drags, shortcuts, and Microsoft Store apps.
 - Works inside the Claude and ChatGPT apps for you; every send asks first.
-- "Stop" stops its hands as well as its voice; a new request replaces the old one.
+- **Talk to it while it works:** a question ("how far are you?") is answered while its hands go on, "also the 500 GB ones" goes into the running job, and another job or "stop" ends it. Talking over it or closing the window doesn't end a job; it tells you when it's done.
+- **Spreadsheets:** fills and reads tables in Google Sheets, Excel or LibreOffice in one go, checks what arrived, and asks before replacing your cells.
+- **By sight too:** what Windows has no name for (icons, cells, drawings) is found in a picture of that window, also behind others. The picture goes to the AI you chose.
 - Reads covered and minimized windows, with a model on your PC.
 
 ### Safety
@@ -108,7 +110,6 @@ On real Windows machines at GitHub: [a clean install](.github/workflows/windows-
 ### What it can't do yet
 
 - Nothing in windows while the PC is locked or asleep; not in programs run as administrator, nor in most games.
-- Buttons without a name are found by a picture of that window, sent to NVIDIA or OpenRouter (only if you gave a key for one of them).
 - Pressing Enter inside Ultron's own browser doesn't ask first.
 - The Edge voices need internet.
 - The small local model often picks the wrong tool; use a bigger AI for anything complicated.

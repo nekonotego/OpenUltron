@@ -636,9 +636,9 @@ def _modules() -> tuple[Any, ...]:
         self_dev,
     ]
     if desktop_control_enabled():
-        from ultron.server import desktop_control
+        from ultron.server import desktop_control, table_control
 
-        modules.insert(2, desktop_control)
+        modules[2:2] = [desktop_control, table_control]
     if _bugbounty_enabled():
         from ultron.server import bugbounty
 
@@ -789,6 +789,31 @@ def _plan_stream(  # -> Generator[str, None, dict]
         if msg.get("content"):
             yield msg["content"]
         return msg
+
+
+def ask_once(messages: list[dict[str, Any]]) -> str:
+    """One answer from the chosen AI, without tools and with no other AI standing in."""
+    from ultron.server import usage_meter
+
+    if llm.choice()["provider"] == "chatgpt":
+        from ultron import chatgpt_plan
+
+        got = chatgpt_plan.stream(messages, None, llm.choice()["model"])
+        while True:
+            try:
+                next(got)
+            except StopIteration as done:
+                usage_meter.record(
+                    f"chatgpt-plan/{done.value['model']}", done.value["usage"], "look"
+                )
+                return done.value["message"]["content"].strip()
+    url, headers, model = _endpoint(BRAIN_MODEL)
+    body = {"model": model, "messages": messages, "max_tokens": 1000}
+    r = httpx.post(url, json=fit_for_provider(url, body), headers=headers, timeout=30)
+    r.raise_for_status()
+    data = r.json()
+    usage_meter.record(data.get("model") or model, data.get("usage"), "look")
+    return (data["choices"][0]["message"].get("content") or "").strip()
 
 
 def _chat_stream(  # -> Generator[str, None, dict]
@@ -1120,13 +1145,18 @@ def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
             if mod is None:
                 return "That action is disabled."
             try:
-                hands = "desktop_" if mod_name.endswith("desktop_control") else ""
+                own = ("desktop_control", "table_control")
+                hands = "desktop_" if mod_name.endswith(own) else ""
                 activity.tool(_TURN["n"], hands + draft["action"], draft["args"])
                 with _ACTING:  # never at the same time as the last task's step
                     result = mod.execute(draft["action"], draft["args"])
             except Exception as exc:
                 logger.warning("PC action %s failed: %s", draft["action"], exc)
                 result = f"That didn't work: {exc}"
+            if isinstance(result, dict):  # one more thing it can't decide alone
+                ask = {"say": result["confirm"], "args": result["args"]}
+                _DRAFTS[conv] = {**draft, **ask, "ts": time.time()}
+                return result["confirm"]
             log_action(conv, f"approved:{draft['action']}", draft["args"], result)
             return lang.busy(last) if result.startswith("Not done:") else result
         if _NO.match(last):

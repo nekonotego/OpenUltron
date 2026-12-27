@@ -296,8 +296,8 @@ DROP_IT = re.compile(
     r"(?=$|\W|[我你帮幫给給打换換改先直吧]))"
     r"|^\W*(换一?个任务"
     r"|もういい|やっぱり(いい|やめ)|それはいいから|代わりに"
-    r"|(ultron\W+)?(forget|never ?mind|drop|leave|scrap) (it|that|this)\b|never ?mind\b"
-    r"|olv[ií]da(lo|te)|d[eé]ja(lo)?\b|mejor (abre|busca|pon))",
+    r"|(ultron\W+)?(forget|drop|scrap) (it|that|this)(?=\W*$|[,.;!]| and | instead)|never ?mind\b"
+    r"|olv[ií]da(lo|te)|d[eé]jalo\b|mejor (abre|busca|pon))",
     re.I,
 )
 

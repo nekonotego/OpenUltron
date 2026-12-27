@@ -72,16 +72,45 @@ DOWN_FOR = (
 )
 
 
+# Companies whose ordinary models see pictures, and point at a spot in them well.
+SEES = ("chatgpt", "claude", "openai", "gemini", "grok")
+
+
+def chosen(image: str, text: str) -> str:
+    """What the AI chosen in Settings sees; "" when it can't look or fails."""
+    from ultron import llm
+    from ultron.server import ultron_brain as b
+
+    name = llm.choice()["provider"]
+    if name not in SEES or time.time() - _DOWN.get(name, 0) < DOWN_FOR:
+        return ""
+    url = f"data:image/jpeg;base64,{jpeg_b64(image)}"
+    parts = [
+        {"type": "text", "text": text},
+        {"type": "image_url", "image_url": {"url": url}},
+    ]
+    try:
+        # the same road as every question, so limits and usage are counted there
+        return b.ask_once([{"role": "user", "content": parts}])
+    except Exception as exc:  # never log the image
+        _DOWN[name] = time.time()
+        logger.warning("%s could not look: %s", name, type(exc).__name__)
+        return ""
+
+
 def look(
     image: str, question: str, prompt: str = "", local: bool = True, prefer: str = ""
 ) -> str:
-    """What the camera shows, answering the question. Cloud first, then local.
+    """What the camera shows, answering the question. The AI you chose, then free cloud
+    models, then local.
     *prompt* replaces the webcam prompt (desktop pointing); *local* = False skips
     the small local model, which can't point; *prefer* tries that model first."""
     from ultron.server.cloud_router import _load_keys
 
     b64 = jpeg_b64(image)
     text = prompt or PROMPT.format(q=question.strip()[:400] or "What do you see?")
+    if not prompt and (seen := chosen(image, text)):
+        return seen
     keys = _load_keys()
     for base, key_name, model in sorted(CLOUD, key=lambda c: prefer not in c[2]):
         key = keys.get(key_name) or os.environ.get(key_name)

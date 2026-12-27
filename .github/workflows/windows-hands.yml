@@ -3,14 +3,14 @@ name: windows-hands
 on:
   push:
     branches: [zh-voice]
-    paths: [src/ultron/server/desktop_control.py, src/ultron/server/pc_control.py, src/ultron/ultron_desktop.py, src/ultron/activity_bar.py, tests/windows/**, .github/workflows/windows-hands.yml]
+    paths: [src/ultron/server/desktop_control.py, src/ultron/server/pc_control.py, src/ultron/server/table_control.py, src/ultron/ultron_desktop.py, src/ultron/activity_bar.py, tests/windows/**, .github/workflows/windows-hands.yml]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   hands:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,6 +18,12 @@ jobs:
           python-version: "3.12"
       - run: pip install uiautomation psutil pillow httpx numpy
       - run: python tests/windows/check_bar.py
+        env:
+          PYTHONPATH: src
+          PYTHONUTF8: "1"
+      - run: choco install libreoffice-fresh -y --no-progress
+        continue-on-error: true
+      - run: python tests/windows/check_table.py
         env:
           PYTHONPATH: src
           PYTHONUTF8: "1"

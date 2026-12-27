@@ -22,6 +22,7 @@ _LABELS: dict[str, dict[str, str]] = {
     "desktop_point": {"zh": "[在 {app} 里]找图标并点击", "ja": "[{app} で]アイコンを探してクリック", "es": "Buscando un icono[ en {app}]", "en": "Finding an icon[ in {app}]"},
     "desktop_type": {"zh": "[在 {app} 里]打字", "ja": "[{app} に]入力中", "es": "Escribiendo[ en {app}]", "en": "Typing[ in {app}]"},
     "desktop_keys": {"zh": "[在 {app} 里]按键[ {name}]", "ja": "[{app} で]キー操作[ {name}]", "es": "Tecla[ {name}][ en {app}]", "en": "Pressing[ {name}][ in {app}]"},
+    "desktop_table": {"zh": "[在 {app} 里]填写、读取表格", "ja": "[{app} の]表を入力・確認", "es": "Trabajando en la hoja[ {app}]", "en": "Working in the sheet[ {app}]"},
     "desktop_drag": {"zh": "拖动[「{name}」][到「{to}」]", "ja": "[「{name}」を][「{to}」へ]ドラッグ", "es": "Arrastrando[ «{name}»][ a «{to}»]", "en": "Dragging[ “{name}”][ to “{to}”]"},
     "browser_open": {"zh": "打开网页[：{name}]", "ja": "ページを開く[：{name}]", "es": "Abriendo[ {name}]", "en": "Opening[ {name}]"},
     "browser_": {"zh": "操作网页", "ja": "ページを操作中", "es": "Usando la página", "en": "Using the page"},

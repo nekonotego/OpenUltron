@@ -19,6 +19,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: curl -fsSL https://ollama.com/install.sh | sh
-      - run: for i in $(seq 30); do ollama pull ${{ matrix.model }} && break; sleep 2; done
+      - run: (ollama list || nohup ollama serve > /tmp/o.log 2>&1 &) ; sleep 4; for i in $(seq 30); do ollama pull ${{ matrix.model }} && break; sleep 2; done
       - run: uv sync --extra desktop
       - run: uv run --no-sync python tests/live/talk_while_working.py ${{ matrix.model }}

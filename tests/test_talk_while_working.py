@@ -189,6 +189,8 @@ def test_never_mind_is_not_read_into_other_words():
         "不用了解得太细",
         "换一个便宜的店看看？",
         "forgetting that, is it new?",
+        "drop it in the cart",
+        "deja de lado el precio",
     ):
         assert not lang.DROP_IT.match(said), said
 

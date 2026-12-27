@@ -11,6 +11,7 @@ import time
 os.environ["ULTRON_PROVIDER"], os.environ["ULTRON_BRAIN_MODEL"] = "ollama", sys.argv[1]
 os.environ["OPENJARVIS_HOME"] = tempfile.mkdtemp()
 
+from ultron import lang  # noqa: E402
 from ultron.server import tasks  # noqa: E402
 from ultron.server import ultron_brain as b  # noqa: E402
 
@@ -49,6 +50,10 @@ for said, want in CASES:
     task = tasks.begin(b._take_turn(), JOB)
     task.busy, task.found = True, list(FOUND)
     t, out = time.time(), ""
+    if lang.DROP_IT.match(said):  # decided in code, before any AI
+        right, harmless = right + (want == "replace"), harmless + (want != "ask")
+        print(f"ok  {want:8}no AI needed  {said}")
+        continue
     gen = b._aside(task, "c", [{"role": "user", "content": said}], said)
     try:
         while True:
