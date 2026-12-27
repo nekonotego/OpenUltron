@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pytest
+
 from ultron import ultron_voice as uv
 
 sf = pytest.importorskip("soundfile")

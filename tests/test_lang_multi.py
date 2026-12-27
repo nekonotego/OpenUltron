@@ -1,6 +1,8 @@
 """Chinese/Japanese ears and mouth (ultron.lang): what counts as a yes, a stop,
 a wake word, an echo and a sentence end."""
 
+import pytest
+
 from ultron import lang
 from ultron.server.ultron_brain import _NO, _YES, _bugbounty_enabled
 
@@ -213,7 +215,6 @@ def test_mouth_speaks_sentences_without_latin_letters():
 
 def test_echo_cancelling_removes_ultrons_voice_and_keeps_yours():
     import numpy as np
-    import pytest
 
     pytest.importorskip("livekit")
     from ultron.aec import RATE, EchoCanceller
@@ -283,7 +284,6 @@ def test_keyword_wake_hears_ultron(tmp_path):
     from pathlib import Path
 
     import numpy as np
-    import pytest
 
     pytest.importorskip("sherpa_onnx")
     root = os.environ.get("ULTRON_TEST_KWS_DIR")
@@ -336,7 +336,6 @@ def test_daijoubu_is_not_a_yes():
 
 def test_model_archive_must_match_its_checksum(monkeypatch, tmp_path):
     import httpx
-    import pytest
 
     from ultron import wake_kws
 
@@ -362,8 +361,6 @@ def test_model_archive_must_match_its_checksum(monkeypatch, tmp_path):
 def test_unsafe_archive_paths_are_refused(tmp_path):
     import io
     import tarfile
-
-    import pytest
 
     from ultron.wake_kws import _safe_extract
 
@@ -404,7 +401,6 @@ def test_echo_reference_needs_no_scipy_and_never_blocks_speech(monkeypatch):
     import sys
 
     import numpy as np
-    import pytest
 
     pytest.importorskip("livekit")
     from ultron.aec import EchoCanceller, _to_16k_int16
