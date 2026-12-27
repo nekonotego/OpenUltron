@@ -199,7 +199,9 @@ out, took = timed(
 time.sleep(1)
 got = [e[1] for e in LOG[n:] if e[0] == "cell"]
 check(
-    "click a cell by sight, behind Notepad", len(got) == 1, took + f"{got} {out} {seen}"
+    "click a cell by sight, behind Notepad",
+    got == ["C3"] and "can't tell" in str(out),
+    took + f"{got} {out} {seen}",
 )
 
 # the real thing: LibreOffice Calc
@@ -232,7 +234,7 @@ if office.exists():
         "Filled B3:C7" in str(out),
         took + str(out),
     )
-    check("its own SUM is right (C4:C6 not asked: B2:B4)", "合计" in str(out), out)
+    check("its own SUM adds up (B2:B4 are words there: 0)", "合计, 0" in str(out), out)
     check("window and mouse as before", here() == was)
     with auto.UIAutomationInitializerInThread():
         win = d._window("LibreOffice Calc")

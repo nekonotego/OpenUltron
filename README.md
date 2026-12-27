@@ -112,7 +112,7 @@ On real Windows machines at GitHub: [a clean install](.github/workflows/windows-
 - Nothing in windows while the PC is locked or asleep; not in programs run as administrator, nor in most games.
 - Pressing Enter inside Ultron's own browser doesn't ask first.
 - The Edge voices need internet.
-- The small local model often picks the wrong tool; use a bigger AI for anything complicated.
+- The small local model (qwen3.5:2b) often picks the wrong tool. While it works, it understood 13 of 20 test phrases correctly as a question, an addition or a new job; qwen3.5:4b got all 20. Use a bigger AI for anything complicated.
 
 The author's personal setup is kept apart, in [docs/my-setup.zh.md](docs/my-setup.zh.md) (Chinese). You don't need it.
 

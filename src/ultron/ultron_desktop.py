@@ -1810,7 +1810,9 @@ class Widget:
             return
         secs = a["took"] if state != "working" else time.time() - a["since"]
         turn = self.tick if state == "working" else 0
-        frame = (state, a["text"], a["step"], int(secs), turn)
+        # the orb's place too: you may drag it while the bar has nothing new to say
+        orb = (self.win.winfo_x(), self.win.winfo_y(), self.shown)
+        frame = (state, a["text"], a["step"], int(secs), turn, orb)
         if frame == self.bar_last:
             return
         shown, self.bar_last = bool(self.bar_last), frame

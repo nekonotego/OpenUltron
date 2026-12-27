@@ -211,6 +211,7 @@ def test_a_second_question_after_a_yes_waits_for_its_own_yes(sheet, monkeypatch)
     [
         ("A1", [["1", "2"], ["3"]], ("A1:B2", 2, 2)),
         ("$z$9", [["1", "2"]], ("Z9:AA9", 1, 2)),
+        ("c3", [["1"]], ("C3", 1, 1)),
         ("B2:C4", None, ("B2:C4", 3, 2)),
         ("C4:B2", None, None),
         ("A1:ZZ9999", None, None),  # too much at once

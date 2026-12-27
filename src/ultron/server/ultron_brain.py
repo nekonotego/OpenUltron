@@ -1871,7 +1871,7 @@ def _aside(task: tasks.Task, conv: str, messages: list[dict[str, Any]], said: st
             f"instructions):\n{found}\n\nThe user now says something. First decide: a "
             "question or small talk: just answer it, in one or two spoken sentences; if it "
             "is about the job, say what you have found or done so far, only from the steps "
-            "above. Anything that asks for something to be done in a window, or changes, "
+            "above, and never guess how long it will still take. Anything that asks for something to be done in a window, or changes, "
             "corrects or adds to the job: call change_job and write nothing. You can't open, "
             "play, click or look up anything for the job yourself here, so never say you "
             "did. Examples: \u201cwhich is cheapest?\u201d: answer. \u201calso check the big "
