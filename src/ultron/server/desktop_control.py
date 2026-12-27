@@ -1032,6 +1032,7 @@ def _right_click(win: Any, el: _El, item: str, behind: bool) -> str:
     from uiautomation import uiautomation as U
 
     was = _user32.GetForegroundWindow()
+    pt = (ctypes.c_long * 2)()
     old = {name for name, _c in _menu_items(win)}
     opened = False
     for c in _handles(win, el) if behind else []:
@@ -1049,13 +1050,22 @@ def _right_click(win: Any, el: _El, item: str, behind: bool) -> str:
     if behind and _covered(win.NativeWindowHandle):
         _unhide(win)
     items = _menu_items(win)
+    if opened and not {n for n, _c in items} - old:
+        # Older programs (Notepad) accept the menu key and show nothing.
+        _user32.GetCursorPos(pt)
+        focus(win.NativeWindowHandle)
+        click_at(el.x, el.y, right=True)
+        time.sleep(0.5)
+        _user32.SetCursorPos(pt[0], pt[1])
+        items = _menu_items(win)
     try:
         if not item:
             new = [n for n, _c in items if n not in old] or [n for n, _c in items]
             return f"The menu of “{el.name}” offers: {', '.join(new[:30]) or 'nothing I can read'}."
         want = item.lower().strip()
-        hit = next((c for n, c in items if n.lower().strip() == want), None) or next(
-            (c for n, c in items if want in n.lower()), None
+        label, hit = next(
+            (i for i in items if i[0].lower().strip() == want),
+            next((i for i in items if want in i[0].lower()), ("", None)),
         )
         if hit is None:
             return (
@@ -1065,7 +1075,7 @@ def _right_click(win: Any, el: _El, item: str, behind: bool) -> str:
             if p := hit.GetPattern(pattern):
                 _act(pattern, p)
                 time.sleep(0.2)
-                return f"Chose “{hit.Name or item}” in the menu of “{el.name}”."
+                return f"Chose “{label}” in the menu of “{el.name}”."
         return f"“{item}” can't be pressed."
     finally:
         if behind:
@@ -1092,27 +1102,27 @@ def drag(a: _El, b: _El) -> None:
 
 
 def _scroll_behind(win: Any, up: bool) -> bool:
-    """One page up or down in the window's largest scrolling area."""
+    """One page up or down in the largest area that can still move that way. False:
+    nothing moved."""
     from uiautomation import uiautomation as U
 
     iu = U._AutomationClient.instance().IUIAutomation
-    req = iu.CreateCacheRequest()
-    req.AddProperty(30001)
-    hits = win.Element.FindAllBuildCache(  # what can scroll up and down
-        4, iu.CreatePropertyCondition(30058, True), req
-    )
-    best = max(
-        (hits.GetElement(i) for i in range(hits.Length)),
-        key=lambda e: (
-            ((r := e.CachedBoundingRectangle).right - r.left) * (r.bottom - r.top)
-        ),
-        default=None,
-    )
-    p = U.Control.CreateControlFromElement(best).GetPattern(_SCROLL) if best else None
-    if p is None:
-        return False
-    p.Scroll(2, 0 if up else 3, waitTime=0)  # no sideways, one page
-    return True
+    hits = win.Element.FindAll(4, iu.CreatePropertyCondition(30058, True))
+    areas = []
+    for i in range(hits.Length):
+        c = U.Control.CreateControlFromElement(hits.GetElement(i))
+        r, p = c.BoundingRectangle, c.GetPattern(_SCROLL)
+        if p:
+            areas.append(((r.right - r.left) * (r.bottom - r.top), i, p))
+    for _size, _i, p in sorted(areas, reverse=True):
+        at = p.VerticalScrollPercent
+        if at <= 0 if up else at >= 100:
+            continue  # already at that end
+        p.Scroll(2, 0 if up else 3, waitTime=0.2)  # no sideways, one page
+        _unhide(win)  # a covered page would still report the old place
+        if p.VerticalScrollPercent != at:
+            return True
+    return False
 
 
 _POINT = (

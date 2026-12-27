@@ -46,6 +46,7 @@ bg("plain type",lambda:run("desktop_type",field="Plain field",text="東京 abc")
 bg("send approved",lambda:d.execute("click",{"name":"Send message","app":"Fake Chat","approved":True}))
 bg("far section",lambda:run("desktop_click",name="Ultron project"))
 bg("scroll",lambda:run("desktop_keys",keys="pageup"))
+bg("scroll up more",lambda:run("desktop_keys",keys="pageup"))
 bg("right lists page menu",lambda:run("desktop_click",name="New chat",right=True))
 bg("right chooses",lambda:run("desktop_click",name="New chat",right=True,menu="Rename"))
 bg("right native lists",lambda:run("desktop_click",name="Plain field",right=True))
@@ -68,15 +69,7 @@ pad_run=lambda n,**a:(d.run(n,{"app":"notepad",**a},""),txt())
 back("notepad type",lambda:pad_run("desktop_type",field="Text Editor",text="line one"))
 back("notepad type more",lambda:pad_run("desktop_type",field="Text Editor",text=" two"))
 back("notepad f5",lambda:pad_run("desktop_keys",keys="f5"))
-def dbg():
-    with auto.UIAutomationInitializerInThread():
-        w=d._window("notepad"); e=d._find(w,"Text Editor"); r=[]
-        for c in d._handles(w,e):
-            try: r.append(("ctx",c.ClassName,c.Element.QueryInterface(U._AutomationClient.instance().UIAutomationCore.IUIAutomationElement3).ShowContextMenu()))
-            except Exception as x: r.append(("exc",c.ClassName,repr(x)[:120]))
-        time.sleep(.5); r.append([(t.Name,t.ClassName,t.ControlTypeName,t.ProcessId) for t in auto.GetRootControl().GetChildren()]); r.append([(n,c.ProcessId) for n,c in d._menu_items(w)]); r.append(w.ProcessId)
-    d.press("esc"); return r
-back("notepad dbg",dbg)
+back("notepad menu lists",lambda:pad_run("desktop_click",name="Text Editor",right=True))
 back("notepad menu",lambda:pad_run("desktop_click",name="Text Editor",right=True,menu="Select All"))
 back("notepad ctrl+x",lambda:pad_run("desktop_keys",keys="ctrl+x"))
 from ultron.server import pc_control as pc
