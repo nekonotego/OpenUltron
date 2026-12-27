@@ -36,24 +36,26 @@ print("pad",pad,"page",page,"log",LOG)
 def names():
     with auto.UIAutomationInitializerInThread():
         return [e.name for e in d._snapshot(d._window("Fake Chat"),fresh=True)][:12]
+V=ctypes.c_void_p
+def up(): u32.SetWindowPos(V(page),V(-1),0,0,0,0,0x13)
+def down(): u32.SetWindowPos(V(page),V(-2),0,0,0,0,0x13); u32.SetWindowPos(V(page),V(1),0,0,0,0,0x13)
 def wake_alpha():
     ex=u32.GetWindowLongW(page,-20); u32.SetWindowLongW(page,-20,ex|0x80000|0x20); u32.SetLayeredWindowAttributes(page,0,1,2)
     try:
-        u32.SetWindowPos(page,0,0,0,0,0,0x13)
+        up()
         for i in range(10):
             time.sleep(.2); n=names()
             if "New chat" in n: break
         print("  alpha wake after",i,LOG[-2:])
     finally:
-        u32.SetWindowPos(page,pad,0,0,0,0,0x13); u32.SetWindowLongW(page,-20,ex)
+        down(); u32.SetWindowLongW(page,-20,ex)
     return names()
 def wake_flash():
-    u32.SetWindowPos(page,0,0,0,0,0,0x13)
+    up()
     for i in range(20):
         time.sleep(.1); n=names()
         if "New chat" in n: break
-    print("  flash wake after",i,LOG[-2:]); u32.SetWindowPos(page,pad,0,0,0,0,0x13); return names()
-step("names asleep",names); time.sleep(3); step("names asleep 2",names)
+    print("  flash wake after",i,LOG[-2:]); down(); return names()
 step("wake alpha",wake_alpha); time.sleep(3)
 if "New chat" not in names(): step("wake flash",wake_flash)
 time.sleep(3); step("names after",names)
