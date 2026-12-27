@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 # USD per million tokens (input, output), list prices checked 2026-12-20.
 # Claude Haiku 5.5 is priced by prompt length: over 100K prompt tokens every rate x5.
 PRICES: dict[str, tuple[float, float]] = {
+    "chatgpt-plan/": (0.0, 0.0),  # counted by your ChatGPT plan, not by the token
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-sonnet-5-5": (2.0, 10.0),
     "claude-opus-5-5": (4.0, 20.0),

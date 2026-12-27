@@ -217,8 +217,12 @@ def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
     the tools)."""
     import httpx
 
+    from ultron import llm
     from ultron.server import ultron_brain as b
 
+    if llm.choice()["provider"] == "chatgpt":
+        yield from b._plan_stream(messages, None)
+        return
     url, headers, model = b._endpoint(b.BRAIN_MODEL)
     body: dict[str, Any] = {
         "model": model,

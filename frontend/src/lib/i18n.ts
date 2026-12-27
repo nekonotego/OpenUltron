@@ -88,7 +88,7 @@ const ZH: Dict = {
   'Humanoid (Sentinel hologram, full screen)': '人形（全屏全息影像）',
   'Neural orb (red dust cloud, reacts to every state)': '神经光球（红色粒子云，随状态变化）',
   'Classic web (lighter, no WebGL)': '经典网状（更轻，不用 WebGL）',
-  'Cloud first (fast, free, auto-fallback)': '云端优先（快，免费，自动退回）',
+  'Cloud AI (choose below)': '云端 AI（在下面选）',
   'Local only (private, slower)': '只用本地（私密，较慢）',
   'Instant (browser, live captions; audio goes to Microsoft/Google)': '即时（浏览器识别、实时字幕；声音会发给微软或谷歌）',
   'Private (local Whisper, ~2–4 s slower)': '私密（本地 Whisper，慢约 2–4 秒）',
@@ -157,7 +157,7 @@ const JA: Dict = {
   'Ultron settings': 'Ultron の設定',
   'Close settings': '設定を閉じる',
   'Your name': 'あなたの名前',
-  'Cloud first (fast, free, auto-fallback)': 'クラウド優先（速い・無料・自動切替）',
+  'Cloud AI (choose below)': 'クラウド AI（下で選択）',
   'Local only (private, slower)': 'ローカルのみ（プライベート・遅め）',
   'Ultron (deep, metallic)': 'Ultron（低く金属的）',
 };
@@ -224,7 +224,7 @@ const ES: Dict = {
   'Ultron settings': 'Ajustes de Ultron',
   'Close settings': 'Cerrar ajustes',
   'Your name': 'Tu nombre',
-  'Cloud first (fast, free, auto-fallback)': 'Nube primero (rápido, gratis, respaldo automático)',
+  'Cloud AI (choose below)': 'IA en la nube (elija abajo)',
   'Local only (private, slower)': 'Solo local (privado, más lento)',
   'Ultron (deep, metallic)': 'Ultron (grave, metálica)',
 };

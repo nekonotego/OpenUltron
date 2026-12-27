@@ -1,6 +1,15 @@
 """ULTRON_PROVIDER sends the voice brain straight to a provider instead of OmniRoute."""
 
+import pytest
+
+from ultron import llm
 from ultron.server import ultron_brain as b
+
+
+@pytest.fixture(autouse=True)
+def _own_folder(tmp_path, monkeypatch):
+    """Never this PC's real choice or keys."""
+    monkeypatch.setattr(llm, "get_config_dir", lambda: tmp_path)
 
 
 def test_default_is_omniroute(monkeypatch):
@@ -11,15 +20,15 @@ def test_default_is_omniroute(monkeypatch):
 
 
 def test_each_provider_gets_its_url_key_and_model(monkeypatch):
-    for name, (base, key_name, default) in b.PROVIDERS.items():
-        if name == "custom":
+    for name, p in llm.PROVIDERS.items():
+        if name in ("custom", "chatgpt", "ollama"):
             continue
         monkeypatch.setenv("ULTRON_PROVIDER", name.upper())
-        monkeypatch.setenv(key_name, "test-key")
+        monkeypatch.setenv(p.key, "test-key")
         url, headers, model = b._endpoint(b.CLOUD_MODEL)
-        assert url == f"{base}/chat/completions"
+        assert url == f"{p.base}/chat/completions"
         assert headers == {"Authorization": "Bearer test-key"}
-        assert model == default
+        assert model == p.model
         assert b._endpoint("my-model")[2] == "my-model"  # ULTRON_BRAIN_MODEL wins
 
 

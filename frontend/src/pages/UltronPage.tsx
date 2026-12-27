@@ -13,6 +13,7 @@ import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE } from '../components/UltronTour';
+import { UltronBrain } from '../components/UltronBrain';
 import { UltronPermissions } from '../components/UltronPermissions';
 import { UltronVoiceSettings } from '../components/UltronVoiceSettings';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
@@ -1893,10 +1894,11 @@ export function UltronPage() {
             <label>
               {t('Brain')}
               <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
-                <option value="ultron-free">{t('Cloud first (fast, free, auto-fallback)')}</option>
+                <option value="ultron-free">{t('Cloud AI (choose below)')}</option>
                 <option value="qwen3.5:2b">{t('Local only (private, slower)')}</option>
               </select>
             </label>
+            {settings.model !== LOCAL_MODEL && <UltronBrain lang={uiLang(settings.lang)} />}
 
             <label>
               {t('Speech recognition')}
@@ -2404,6 +2406,8 @@ const CSS = `
 .jv-swatches button{width:44px;height:44px;border-radius:50%;border:2px solid transparent;background:var(--sw);cursor:pointer;box-shadow:0 0 12px color-mix(in srgb,var(--sw) 50%,transparent)}
 .jv-swatches button.on{border-color:#fff}
 .jv-reset{height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--muted);cursor:pointer}
+.jv-drawer .jv-reset,.jv-drawer select{flex-shrink:0}
+.jv-drawer small a{color:var(--acc);text-decoration:underline}
 .jv-reset:hover{color:var(--text);border-color:var(--acc)}
 .jv-tour-scrim{justify-content:center;align-items:center;z-index:20;background:rgba(0,0,0,.6)}
 .jv-tour{width:min(560px,calc(100% - 32px));max-height:calc(100% - 48px);overflow-y:auto;gap:12px;padding:24px 28px;font-size:15px;line-height:1.55;color:var(--text)}

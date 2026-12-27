@@ -3,7 +3,7 @@
 这是 [codeWithNitish01/OpenUltron](https://github.com/codeWithNitish01/OpenUltron) 的 fork（Apache-2.0）。
 Ultron 能听、能说 **中文、英文、日文、西班牙语**。换的是「耳朵」和「嘴」，
 加了小智（py-xiaozhi）那样的关键词唤醒和回声消除；
-「手」——工具、Pilot 模式、浏览器控制、确认机制——没改。
+「手」现在能在后台操作窗口（见下表）；危险操作先问你，这一点没变。
 
 ## 和上游的区别
 
@@ -19,9 +19,11 @@ Ultron 能听、能说 **中文、英文、日文、西班牙语**。换的是�
 | 操作别的窗口 | 切到最前面，用真鼠标 | 窗口在后面就在后台做，不动你的鼠标；做不到的借用前台约半秒再还给你 |
 | 中途改口 | 旧任务继续做完 | 说「停」就停手，说新指令就改做新的 |
 | 操作范围和权限 | 没有清单 | 全部写在 [permissions.zh.md](src/ultron/permissions.zh.md)，窗口设置里也能看 |
+| 用哪个 AI | OmniRoute，或手改设置文件里的 8 种 | 窗口设置里选：用 ChatGPT 套餐登录（不用密钥），或填 API 密钥（Claude、OpenAI、Gemini、DeepSeek、GLM、Kimi、Qwen、MiniMax、Grok、Mistral、Groq 等），或用本机的 Ollama；可以列出模型、当场测试 |
+| 在后台做什么 | 看不出来 | 右下角图标旁有一条信息条：正在做哪一步、第几步、多少秒、是不是在等你同意 |
 | 漏洞赏金侦察 | 默认开启 | 默认关闭，`ULTRON_ENABLE_BUGBOUNTY=1` 才开 |
 
-新增模块：`src/ultron/lang.py`（语言）、`src/ultron/aec.py`（回声消除）、`src/ultron/wake_kws.py`（关键词唤醒）。
+新增模块：`src/ultron/llm.py`（选 AI）、`src/ultron/chatgpt_plan.py`（ChatGPT 套餐登录）、`src/ultron/activity_bar.py`（信息条）、`src/ultron/lang.py`（语言）、`src/ultron/aec.py`（回声消除）、`src/ultron/wake_kws.py`（关键词唤醒）。
 新增依赖（`ultron-desktop` extra）：`sherpa-onnx`、`livekit`，都是 Apache-2.0。
 唤醒模型来自 k2-fsa/sherpa-onnx 的 release（Apache-2.0），首次运行时下载到 `~/.openjarvis/kws`。
 

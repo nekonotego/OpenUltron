@@ -401,8 +401,10 @@ def _api_port() -> int:
 
 
 def _uses_local_omniroute() -> bool:
-    """False when OMNIROUTE_URL points elsewhere or ULTRON_PROVIDER skips OmniRoute."""
-    if os.environ.get("ULTRON_PROVIDER"):
+    """False when OMNIROUTE_URL points elsewhere or another AI was chosen."""
+    from ultron import llm
+
+    if llm.choice()["provider"]:
         return False
     url = urlparse(os.environ.get("OMNIROUTE_URL", "http://127.0.0.1:20128"))
     return url.hostname in ("127.0.0.1", "localhost", "::1") and url.port == 20128
@@ -1709,6 +1711,7 @@ class Widget:
 
         threading.Thread(target=render, daemon=True, name="ultron-orb").start()
         self._pill_init(tk, sw)
+        self._bar_init(tk)
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open Ultron", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
@@ -1742,6 +1745,60 @@ class Widget:
         hwnd = user32.GetParent(self.pill.winfo_id())
         ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE: layered, click-through
         user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20)
+
+    def _bar_init(self, tk) -> None:  # noqa: ANN001
+        """The info bar: what Ultron is doing while it works in the background. It takes
+        no focus and lets clicks through, so it is never in the way (or in the way of
+        Ultron's own mouse)."""
+        self.bar = tk.Toplevel(self.root)
+        self.bar.overrideredirect(True)
+        self.bar.attributes("-topmost", True, "-transparentcolor", self.KEY)
+        self.bar.configure(bg=self.KEY)
+        self.bar_label = tk.Label(self.bar, bg=self.KEY, bd=0, highlightthickness=0)
+        self.bar_label.pack()
+        self.bar.withdraw()
+        self.bar_last: tuple = ()
+        self.bar.update_idletasks()
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(self.bar.winfo_id())
+        ex = user32.GetWindowLongW(hwnd, -20)  # layered, click-through, no focus
+        user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20 | 0x08000000)
+
+    def _bar_frame(self) -> None:
+        from PIL import ImageTk
+
+        from ultron import activity_bar
+
+        a = self.app.activity
+        state = "" if self.app.pilot else a.get("state", "")  # Pilot has its own pill
+        if not state:
+            if self.bar_last:
+                self.bar.withdraw()
+                self.bar_last = ()
+            return
+        secs = a["took"] if state != "working" else time.time() - a["since"]
+        turn = self.tick if state == "working" else 0
+        frame = (state, a["text"], a["step"], int(secs), turn)
+        if frame == self.bar_last:
+            return
+        shown, self.bar_last = bool(self.bar_last), frame
+        img = activity_bar.render(state, a["text"], a["step"], secs, turn, self.pill_k)
+        self.bar_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
+        self.bar_label.configure(image=self.bar_img)
+        self.bar.geometry("+%d+%d" % self._bar_place(*img.size))
+        if not shown:
+            self.bar.deiconify()
+        self.bar.attributes("-topmost", True)
+
+    def _bar_place(self, w: int, h: int) -> tuple[int, int]:
+        """Beside the orb, on the side with room; above the clock when it's hidden."""
+        gap = round(8 * self.pill_k)
+        if self.shown is False:
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            return sw - w - 2 * gap, sh - h - round(60 * self.pill_k)
+        x, y = self.win.winfo_x(), self.win.winfo_y() + (self.SIZE - h) // 2
+        left = ctypes.windll.user32.GetSystemMetrics(76)  # leftmost monitor's edge
+        return (x - w - gap if x - w - gap >= left else x + self.SIZE + gap), y
 
     def _pill_frame(self) -> None:
         from PIL import ImageTk
@@ -1790,6 +1847,8 @@ class Widget:
             self.root.destroy()
             return
         self._pill_frame()
+        self._bar_frame()
+        self.tick += 1
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
         if visible != self.shown:
@@ -1807,7 +1866,6 @@ class Widget:
                     self.frames[st] = [ImageTk.PhotoImage(f) for f in self.pil[st]]
             frames = self.frames.get(state) or self.frames.get("idle")
             if frames:
-                self.tick += 1
                 i = (
                     self.tick if state in self.ACTIVE else self.tick // 2
                 )  # calm states turn slowly
@@ -1856,6 +1914,7 @@ class UltronApp:
         self.owner_at = 0.0  # last time the voiceprint matched you
         self.pilot = ""  # Pilot mode's status while it is on ("" = off)
         self.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
+        self.activity: dict = {}  # what Ultron is doing, for the info bar
         self.conversing = False
         self.dictating = 0.0  # when dictation last heard you (0 = off)
         self.dictated_latin = False
@@ -1907,6 +1966,8 @@ class UltronApp:
                 self.pilot = (
                     (d.get("pilot_status") or "ready") if d.get("pilot_on") else ""
                 )
+                self.activity = d.get("activity") or {}
+                self._tray_tip()
                 self.pilot_info = {
                     k: d.get(f"pilot_{k}") or 0 for k in ("step", "since", "took")
                 }
@@ -1921,8 +1982,18 @@ class UltronApp:
                             self.icon.notify(ev["text"][:250], "Ultron")
             except Exception:
                 pass
-            # the float and Pilot's pill follow quickly
-            time.sleep(1 if vision or self.pilot else 2)
+            # the float, Pilot's pill and the info bar follow quickly
+            busy = self.activity.get("state")
+            time.sleep(0.4 if busy else 1)
+
+    def _tray_tip(self) -> None:
+        """The icon by the clock says it too, when you point at it."""
+        if self.icon is None or self.state not in self.TIPS:
+            return
+        text = self.activity.get("text") if self.activity.get("state") else ""
+        tip = f"Ultron: {text}"[:120] if text else self.TIPS[self.state]
+        if self.icon.title != tip:
+            self.icon.title = tip
 
     def _restart(self) -> None:
         """Finish speaking, stop the services this app started, and exit: the watchdog

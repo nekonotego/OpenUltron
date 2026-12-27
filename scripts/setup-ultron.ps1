@@ -97,21 +97,8 @@ try {
         Copy-Item "configs\ultron\cloud-keys.zh.example.env" $keys
         Write-Host "Created $keys"
     }
-    $text = Get-Content $keys -Raw -Encoding UTF8
-    function Setting($name) {
-        if ($text -match "(?m)^[ \t]*$name[ \t]*=[ \t]*([^\s#]*)") { return $Matches[1] } else { return "" }
-    }
-    $names = @{ claude = "ANTHROPIC_API_KEY"; openai = "OPENAI_API_KEY"; gemini = "GEMINI_API_KEY";
-        deepseek = "DEEPSEEK_API_KEY"; glm = "ZAI_API_KEY"; openrouter = "OPENROUTER_API_KEY";
-        nvidia = "NVIDIA_API_KEY"; custom = "ULTRON_API_KEY" }
-    $provider = Setting "ULTRON_PROVIDER"
-    if ($provider -and $names.ContainsKey($provider) -and -not (Setting $names[$provider])) {
-        Write-Host ""
-        Write-Host "Ultron's brain needs an API key. Notepad opens the settings file:" -ForegroundColor Yellow
-        Write-Host "paste your key after $($names[$provider])= , save, close Notepad, and setup continues." -ForegroundColor Yellow
-        Write-Host "No key? A free one: ULTRON_PROVIDER=nvidia and NVIDIA_API_KEY=nvapi-... from build.nvidia.com" -ForegroundColor Yellow
-        Start-Process notepad $keys -Wait
-    }
+    Write-Host "Choose Ultron's AI in its window: Settings > AI." -ForegroundColor Yellow
+    Write-Host "Sign in with your ChatGPT plan (no key), or paste an API key. A free key: build.nvidia.com" -ForegroundColor Yellow
 
     Say "Starting Ultron"
     Start-Process -FilePath (Join-Path $PWD "Start Ultron.cmd") -WorkingDirectory $PWD

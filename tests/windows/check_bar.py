@@ -1,0 +1,112 @@
+"""The info bar on a real Windows desktop: it shows beside the orb, never takes the
+keyboard, and clicks go through it to whatever is underneath.
+
+Run by .github/workflows/windows-hands.yml."""
+
+import base64
+import ctypes
+import io
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+import uiautomation as auto
+from PIL import ImageGrab
+
+from ultron import ultron_desktop as desk
+
+u32 = ctypes.windll.user32
+FAILED = []
+
+
+def check(name: str, ok: bool, info: object = "") -> None:
+    print("ok  " if ok else "FAIL", name, info)
+    if not ok:
+        FAILED.append(name)
+
+
+subprocess.Popen(["notepad"])
+time.sleep(4)
+front = u32.GetForegroundWindow()
+
+app = SimpleNamespace(
+    s={"widget": True}, state="idle", done=False, pilot="", activity={}
+)
+app.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
+app.toggle_widget = lambda: None
+w = desk.Widget(app)
+
+
+def spin(secs: float) -> None:
+    end = time.time() + secs
+    while time.time() < end:
+        w.root.update()
+        time.sleep(0.02)
+
+
+def box(win) -> tuple[int, int, int, int]:  # noqa: ANN001
+    x, y = win.winfo_rootx(), win.winfo_rooty()
+    return x, y, x + win.winfo_width(), y + win.winfo_height()
+
+
+def photo(name: str) -> None:
+    x0, y0, x1, y1 = box(w.bar)
+    img = ImageGrab.grab((x0 - 20, y0 - 50, x1 + 130, y1 + 60))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    print(f"IMG {name} {base64.b64encode(out.getvalue()).decode()}")
+
+
+spin(4)
+check("nothing to say, nothing shown", not w.bar.winfo_viewable())
+
+now = time.time()
+app.activity = {"state": "working", "text": "在 ChatGPT 里点击「New chat」", "step": 3}
+app.activity |= {"since": now, "took": 0.0}
+spin(1.5)
+bar, orb = box(w.bar), box(w.win)
+check("shown while working", bool(w.bar.winfo_viewable()), bar)
+sw, sh = w.root.winfo_screenwidth(), w.root.winfo_screenheight()
+check("on the screen", 0 <= bar[0] and bar[2] <= sw and bar[3] <= sh, (sw, sh))
+check("beside the orb, not over it", bar[2] <= orb[0] or bar[0] >= orb[2], orb)
+check("the keyboard stays where it was", u32.GetForegroundWindow() == front)
+photo("working")
+
+mid = ((bar[0] + bar[2]) // 2, (bar[1] + bar[3]) // 2)
+under = auto.ControlFromPoint(*mid)
+mine = u32.GetParent(w.bar.winfo_id())
+check(
+    "clicks go through it",
+    u32.WindowFromPoint(ctypes.wintypes.POINT(*mid)) not in (mine, w.bar.winfo_id()),
+    under,
+)
+
+app.activity = {"state": "waiting", "text": "等您同意", "step": 4, "since": now}
+app.activity["took"] = 9.0
+spin(0.6)
+photo("waiting")
+check("still not in front", u32.GetForegroundWindow() == front)
+
+w.win.geometry(f"+20+{orb[1]}")  # you dragged the orb to the left edge
+app.activity["step"] = 5
+spin(0.6)
+check("moves to the side with room", box(w.bar)[0] >= box(w.win)[2], box(w.bar))
+
+app.s["widget"] = False  # orb hidden: above the clock
+app.activity["step"] = 6
+spin(0.6)
+app.activity["step"] = 7
+spin(0.6)
+check("orb hidden: bottom right", box(w.bar)[2] > sw - 60, box(w.bar))
+
+app.pilot = "looking"
+spin(0.6)
+check("Pilot's own pill instead", not w.bar.winfo_viewable())
+app.pilot = ""
+app.activity = {"state": "", "text": "", "step": 0, "since": 0.0, "took": 0.0}
+spin(0.6)
+check("gone when it's over", not w.bar.winfo_viewable())
+
+print(f"\n{len(FAILED)} failed: {FAILED}" if FAILED else "\nall passed")
+sys.exit(bool(FAILED))

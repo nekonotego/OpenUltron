@@ -3,7 +3,7 @@ name: windows-hands
 on:
   push:
     branches: [zh-voice]
-    paths: [src/ultron/server/desktop_control.py, src/ultron/server/pc_control.py, tests/windows/**, .github/workflows/windows-hands.yml]
+    paths: [src/ultron/server/desktop_control.py, src/ultron/server/pc_control.py, src/ultron/ultron_desktop.py, src/ultron/activity_bar.py, tests/windows/**, .github/workflows/windows-hands.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install uiautomation psutil pillow httpx
+      - run: pip install uiautomation psutil pillow httpx numpy
+      - run: python tests/windows/check_bar.py
+        env:
+          PYTHONPATH: src
+          PYTHONUTF8: "1"
       - run: python tests/windows/check_hands.py
         env:
           PYTHONPATH: src

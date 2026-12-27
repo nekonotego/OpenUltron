@@ -31,8 +31,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from ultron import lang, permissions
+from ultron import lang, llm, permissions
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
+from ultron.server import activity
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
 logger = logging.getLogger(__name__)
@@ -49,32 +50,8 @@ CLOUD_MODEL = (
 # ponytail: measured 2026-12-15 on replayed real requests: Nemotron Super only *said* it
 # was acting, MiniMax M3.1 acted right but took ~60 s a command. The combo stays.
 BRAIN_MODEL = os.environ.get("ULTRON_BRAIN_MODEL", CLOUD_MODEL)
-# Any OpenAI-compatible provider instead of OmniRoute: ULTRON_PROVIDER=gemini and its
-# key in ~/.openjarvis/cloud-keys.env (ULTRON_BRAIN_MODEL picks another model).
+# A company's AI (or your ChatGPT plan) instead of OmniRoute: ultron.llm keeps the choice.
 # ponytail: one provider at a time; failover across providers is OmniRoute's job (#50).
-PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
-    # Defaults checked 2026-12-16; models come and go, so ULTRON_BRAIN_MODEL overrides.
-    "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-6-luna"),
-    "gemini": (
-        "https://generativelanguage.googleapis.com/v1beta/openai",
-        "GEMINI_API_KEY",
-        "gemini-3.8-flash",
-    ),
-    "claude": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "claude-haiku-5-5"),
-    "glm": ("https://api.z.ai/api/paas/v4", "ZAI_API_KEY", "glm-5.3-flash"),
-    "deepseek": ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
-    "openrouter": (
-        "https://openrouter.ai/api/v1",
-        "OPENROUTER_API_KEY",
-        "nvidia/nemotron-3.5-lightning:free",
-    ),
-    "nvidia": (
-        "https://integrate.api.nvidia.com/v1",
-        "NVIDIA_API_KEY",
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
-    ),
-    "custom": ("", "ULTRON_API_KEY", ""),  # any other: set ULTRON_API_BASE too
-}
 
 
 _USAGE_HOSTS = (
@@ -90,27 +67,59 @@ _USAGE_HOSTS = (
 def fit_for_provider(url: str, body: dict[str, Any]) -> dict[str, Any]:
     """Drop what a provider refuses. OpenAI's GPT-6 models and Anthropic's Claude
     4.7+ (OpenAI-compatible endpoint) answer 400 to any temperature below 1."""
-    if "api.openai.com" in url or "api.anthropic.com" in url:
+    # Kimi K3 fixes them itself, too.
+    if any(h in url for h in ("api.openai.com", "api.anthropic.com", "moonshot.ai")):
         body.pop("temperature", None)
         body.pop("top_p", None)
+    if "api.openai.com" in url and "max_tokens" in body:
+        body["max_completion_tokens"] = body.pop("max_tokens")  # its newer name
     return body
 
 
 def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
-    """(chat URL, headers, model): OmniRoute, or the provider ULTRON_PROVIDER names."""
-    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
-    if name not in PROVIDERS:
+    """(chat URL, headers, model): OmniRoute, or the AI chosen in ultron.llm."""
+    now = llm.choice()
+    name = now["provider"]
+    if not name:
         key = os.environ.get("OMNIROUTE_API_KEY", "").strip()
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         return f"{OMNIROUTE}/v1/chat/completions", headers, model
-    from ultron.server.cloud_router import _load_keys
+    if model in (CLOUD_MODEL, BRAIN_MODEL):  # OmniRoute's combo means nothing to it
+        model = now["model"] or llm.PROVIDERS[name].model
+    return (
+        f"{llm.base_of(name, now['base'])}/chat/completions",
+        {"Authorization": f"Bearer {llm.key_of(name)}"},
+        model,
+    )
 
-    base, key_name, default = PROVIDERS[name]
-    base = os.environ.get("ULTRON_API_BASE", base).rstrip("/")
-    key = os.environ.get(key_name) or _load_keys().get(key_name, "")
-    if model == CLOUD_MODEL:  # OmniRoute's combo name means nothing to a provider
-        model = default
-    return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, model
+
+def _plan_trouble(kind: str) -> str:
+    """What to tell the user when only they can fix the ChatGPT sign-in."""
+    code = lang.fixed_reply() or lang.primary()
+    table = _PLAN_TROUBLE.get(kind) or _PLAN_TROUBLE["signin"]
+    return table.get(code, table["en"])
+
+
+_PLAN_TROUBLE = {
+    "limit": {
+        "zh": "ChatGPT 套餐给 Ultron 的额度暂时用完了。可以在 ChatGPT 设置的「使用量」里查看，或在我的设置里换一个 AI。",
+        "ja": "ChatGPT プランの利用枠を使い切りました。ChatGPT の設定の「使用状況」で確認するか、私の設定で別の AI を選んでください。",
+        "es": "Se agotó por ahora el uso de su plan de ChatGPT. Mírelo en los ajustes de ChatGPT o elija otra IA en los míos.",
+        "en": "Your ChatGPT plan's usage for me has run out for now. Check Usage in ChatGPT's settings, or pick another AI in mine.",
+    },
+    "eligible": {
+        "zh": "这个 ChatGPT 账号不能把套餐给 Ultron 用。请在我的设置里换一个 AI。",
+        "ja": "この ChatGPT アカウントでは、プランを Ultron で使えません。私の設定で別の AI を選んでください。",
+        "es": "Esta cuenta de ChatGPT no puede usar su plan conmigo. Elija otra IA en mis ajustes.",
+        "en": "This ChatGPT account can't use its plan with me. Pick another AI in my settings.",
+    },
+    "signin": {
+        "zh": "我还没连上您的 ChatGPT。请在我的设置里点「Continue with ChatGPT」重新登录。",
+        "ja": "ChatGPT に接続できていません。私の設定で「Continue with ChatGPT」を押してください。",
+        "es": "No estoy conectado a su ChatGPT. Pulse «Continue with ChatGPT» en mis ajustes.",
+        "en": "I'm not connected to your ChatGPT. Press Continue with ChatGPT in my settings.",
+    },
+}
 
 
 LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
@@ -183,6 +192,7 @@ def _take_turn() -> int:
 
     pilot_mode.stop()
     _TURN["n"] += 1
+    activity.begin(_TURN["n"])
     if hands := sys.modules.get("ultron.server.desktop_control"):
         hands.TURN["n"] += 1  # one still waiting for your hands to rest gives up
     return _TURN["n"]
@@ -191,6 +201,7 @@ def _take_turn() -> int:
 def stop_acting() -> None:
     """Stop whatever Ultron is doing, and drop any action still waiting for a yes."""
     _take_turn()
+    activity.stopped()
     _DRAFTS.clear()
 
 
@@ -662,6 +673,13 @@ def _chat(
     messages: list[dict[str, Any]], tools: bool, max_tokens: int = 700
 ) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
+    if llm.choice()["provider"] == "chatgpt":
+        turn = _plan_stream(messages, _tools() if tools else None)
+        while True:  # the plan only streams: read it to the end
+            try:
+                next(turn)
+            except StopIteration as done:
+                return done.value
     url, headers, model = _endpoint(CLOUD_MODEL)
     body: dict[str, Any] = {
         "model": model,
@@ -689,14 +707,13 @@ def _chat(
         return _local(messages)
 
 
-def _chat_stream(  # -> Generator[str, None, dict]
+def _stream_request(
     messages: list[dict[str, Any]],
-    own_browser: bool = True,
-    model: str = BRAIN_MODEL,
+    tools: list[dict[str, Any]],
+    model: str,
     effort: str | None = None,
-):
-    """Streamed completion with tools: yields text deltas, returns the full
-    message (content + tool_calls). The combo, then the local model, if it fails first."""
+) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """(address, headers, body) of a streamed question with tools."""
     url, headers, model_id = _endpoint(model)
     body = {
         "model": model_id,
@@ -707,7 +724,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
             os.environ.get("ULTRON_BRAIN_TEMP", "0.2")
         ),  # steady tool picks
         "stream": True,
-        "tools": _tools(own_browser),
+        "tools": tools,
     }
     if headers:  # a provider directly: some reject reasoning_effort
         body.pop("reasoning_effort")
@@ -716,6 +733,62 @@ def _chat_stream(  # -> Generator[str, None, dict]
         # Only where it is documented to work: an unknown field can be a 400 elsewhere.
         if any(h in url for h in _USAGE_HOSTS):
             body["stream_options"] = {"include_usage": True}
+    return url, headers, body
+
+
+def _plan_stream(  # -> Generator[str, None, dict]
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None,
+    effort: str | None = None,
+):
+    """The same as _chat_stream through your ChatGPT plan; the local model if it fails."""
+    from ultron import chatgpt_plan
+    from ultron.server import usage_meter
+
+    t, spoke = time.time(), False
+    try:
+        gen = chatgpt_plan.stream(
+            messages, tools, llm.choice()["model"], effort or "low"
+        )
+        while True:
+            try:
+                delta = next(gen)
+            except StopIteration as done:
+                got = done.value
+                break
+            if not spoke:
+                spoke = True
+                _BRAIN.update(ms=int((time.time() - t) * 1000))
+            yield delta
+        _BRAIN.update(model=got["model"])
+        usage_meter.record(f"chatgpt-plan/{got['model']}", got["usage"], "reply")
+        return got["message"]
+    except chatgpt_plan.PlanError as exc:
+        said = _plan_trouble(exc.kind)  # never quietly another AI, or another bill
+        yield said
+        return {"role": "assistant", "content": said, "tool_calls": None}
+    except Exception as exc:
+        if spoke:
+            raise
+        logger.warning("ChatGPT plan failed (%s); using local %s", exc, LOCAL_MODEL)
+        msg = _local(messages)
+        if msg.get("content"):
+            yield msg["content"]
+        return msg
+
+
+def _chat_stream(  # -> Generator[str, None, dict]
+    messages: list[dict[str, Any]],
+    own_browser: bool = True,
+    model: str = BRAIN_MODEL,
+    effort: str | None = None,
+):
+    """Streamed completion with tools: yields text deltas, returns the full
+    message (content + tool_calls). The combo, then the local model, if it fails first."""
+    if llm.choice()["provider"] == "chatgpt":
+        return (yield from _plan_stream(messages, _tools(own_browser), effort))
+    url, headers, body = _stream_request(messages, _tools(own_browser), model, effort)
+    model_id = body["model"]
     content, calls, t = "", {}, time.time()
     usage: dict[str, Any] | None = None
     seen_model = model_id
@@ -799,6 +872,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
 def _run_tool(conv: str, name: str, args: dict[str, Any], said: str = "") -> str:
     """Run a tool; the result is redacted (secrets, OTPs, cards) before the cloud sees it, and logged."""
     acts = name.startswith(("desktop_", "browser_"))
+    if not args.get("peek"):
+        activity.tool(_TURN["n"], name, args)
     with _ACTING if acts else contextlib.nullcontext():
         result = _run_tool_raw(conv, name, args, said)
     result = redact(result)
@@ -1015,6 +1090,8 @@ def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
             if mod is None:
                 return "That action is disabled."
             try:
+                hands = "desktop_" if mod_name.endswith("desktop_control") else ""
+                activity.tool(_TURN["n"], hands + draft["action"], draft["args"])
                 with _ACTING:  # never at the same time as the last task's step
                     result = mod.execute(draft["action"], draft["args"])
             except Exception as exc:
@@ -1654,6 +1731,17 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
 
 
 def reply_events(conv: str, messages: list[dict[str, Any]]):
+    """_reply_events, with the info bar beside the orb kept up to date."""
+    before = _TURN["n"]
+    gen = _reply_events(conv, messages)
+    try:
+        yield from gen
+    finally:
+        # the turn it took, unless it only heard Ultron itself
+        activity.end(before + 1, "waiting" if conv in _DRAFTS else "done")
+
+
+def _reply_events(conv: str, messages: list[dict[str, Any]]):
     """Like reply_stream, but also yields small status dicts for the HUD orb.
 
     Text comes as str. Status comes as dicts:
@@ -2511,6 +2599,145 @@ def _local_only(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Only from this PC")
 
 
+class _LlmChoice(BaseModel):
+    provider: str = Field("", max_length=40)
+    model: str = Field("", max_length=200)
+    base: str = Field("", max_length=300)
+    api_key: str = Field("", max_length=500)
+
+
+@ultron_router.get("/v1/ultron/llm")
+def ultron_llm_get(request: Request) -> dict[str, Any]:
+    """Which AI is the brain, and the ChatGPT sign-in's state. No keys, no tokens."""
+    _check(request)
+    from ultron import chatgpt_plan
+
+    return {**llm.public(), "chatgpt": chatgpt_plan.status()}
+
+
+@ultron_router.post("/v1/ultron/llm")
+def ultron_llm_set(req: _LlmChoice, request: Request) -> dict[str, Any]:
+    """Choose the AI and save its key. Only from this PC: it decides where everything
+    you say is sent."""
+    _check(request, json_body=True)
+    _local_only(request)
+    try:
+        llm.save(req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ultron_llm_get(request)
+
+
+@ultron_router.get("/v1/ultron/llm/models")
+def ultron_llm_models(request: Request, provider: str) -> dict[str, Any]:
+    _check(request)
+    _local_only(request)
+    from ultron import chatgpt_plan
+
+    if provider not in llm.PROVIDERS:
+        raise HTTPException(status_code=404, detail="Unknown AI")
+    try:
+        return {"models": llm.models(provider)}
+    except chatgpt_plan.PlanError as exc:
+        raise HTTPException(status_code=400, detail=_plan_trouble(exc.kind)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        why = "the key was refused" if code in (401, 403) else f"error {code}"
+        raise HTTPException(status_code=502, detail=why) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="no answer") from exc
+
+
+@ultron_router.post("/v1/ultron/llm/test")
+def ultron_llm_test(request: Request) -> dict[str, Any]:
+    """One real question that needs a tool: Ultron is no use with an AI that can't."""
+    _check(request, json_body=True)
+    _local_only(request)
+    ask = [{"role": "user", "content": "What's the weather in Tokyo? Use the tool."}]
+    t = time.time()
+    try:
+        msg = _ask_chosen(ask)
+    except Exception as exc:
+        logger.warning("AI test failed: %s", exc)
+        return {"ok": False, "why": _why(exc)}
+    calls = [c["function"]["name"] for c in msg.get("tool_calls") or []]
+    return {
+        "ok": "get_weather" in calls,
+        "why": "" if "get_weather" in calls else "it answers, but can't use tools",
+        "seconds": round(time.time() - t, 1),
+    }
+
+
+def _why(exc: Exception) -> str:
+    from ultron import chatgpt_plan
+
+    if isinstance(exc, chatgpt_plan.PlanError):
+        return _plan_trouble(exc.kind)
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return {
+            401: "the key was refused",
+            403: "the key may not use this model",
+            402: "no credit left",
+            404: "no such model",
+            429: "too many requests, or no credit left",
+        }.get(code, f"error {code}")
+    return "no answer" if isinstance(exc, httpx.HTTPError) else str(exc)[:200]
+
+
+def _ask_chosen(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    """The chosen AI itself, with no backup standing in for it."""
+    weather = [t for t in TOOLS if t["function"]["name"] == "get_weather"]
+    if llm.choice()["provider"] == "chatgpt":
+        from ultron import chatgpt_plan
+
+        gen = chatgpt_plan.stream(messages, weather, llm.choice()["model"])
+        while True:
+            try:
+                next(gen)
+            except StopIteration as done:
+                return done.value["message"]
+    url, headers, body = _stream_request(messages, weather, BRAIN_MODEL)
+    names = []
+    with httpx.stream("POST", url, json=body, headers=headers, timeout=60) as r:
+        if r.is_error:
+            r.read()
+            logger.warning("AI test: %s %s", r.status_code, redact(r.text[:300]))
+        r.raise_for_status()
+        for line in r.iter_lines():
+            if line.startswith("data:") and line[5:].strip() != "[DONE]":
+                for choice in json.loads(line[5:]).get("choices") or []:
+                    for call in (choice.get("delta") or {}).get("tool_calls") or []:
+                        names.append((call.get("function") or {}).get("name") or "")
+    return {"tool_calls": [{"function": {"name": n}} for n in names if n]}
+
+
+@ultron_router.post("/v1/ultron/llm/chatgpt")
+def ultron_chatgpt_sign_in(
+    request: Request, another_account: bool = False
+) -> dict[str, Any]:
+    """Continue with ChatGPT: opens OpenAI's page in this PC's browser."""
+    _check(request, json_body=True)
+    _local_only(request)
+    import webbrowser
+
+    from ultron import chatgpt_plan
+
+    webbrowser.open(chatgpt_plan.start_login(another_account))
+    return chatgpt_plan.status()
+
+
+@ultron_router.delete("/v1/ultron/llm/chatgpt")
+def ultron_chatgpt_sign_out(request: Request) -> dict[str, Any]:
+    _check(request)
+    _local_only(request)
+    from ultron import chatgpt_plan
+
+    return {"confirmed": chatgpt_plan.sign_out(), **chatgpt_plan.status()}
+
+
 def _tailnet_address() -> str | None:
     """https://<this PC>.<tailnet>.ts.net when Tailscale is running, else None."""
     import shutil
@@ -2666,6 +2893,7 @@ def ultron_events(
         "vision_at": _VISION["at"],
         "vision_on": _VISION["on"],
         "vision_mini": _VISION["mini"],
+        "activity": activity.now(),
         "pilot_on": pilot_mode.active(),
         "pilot_status": pilot_mode.STATE["status"],
         "pilot_step": pilot_mode.STATE["step"],
