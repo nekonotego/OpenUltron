@@ -754,15 +754,69 @@ def _needs_front(what: str, win: Any) -> str:
     )
 
 
+def _page_asleep(win: Any) -> bool:
+    """Found on a real Windows: a browser-made window (Edge, Chrome, Claude, ChatGPT...)
+    that is fully covered stops drawing and lists no page at all."""
+    if win.ClassName != "Chrome_WidgetWin_1":
+        return False
+    from uiautomation import uiautomation as U
+
+    iu = U._AutomationClient.instance().IUIAutomation
+    page = win.Element.FindFirst(4, iu.CreatePropertyCondition(30003, 50030))
+    return not page or not page.FindFirst(2, iu.CreateTrueCondition())
+
+
 def _unhide(win: Any) -> None:
-    """A minimized window draws nothing and lists nothing: open it behind the others."""
+    """Make a minimized or sleeping window list its controls, behind all the others.
+    Minimizing and showing it again without activating is what wakes a covered page
+    (raising it doesn't: Windows won't let us pass the window you work in)."""
     hwnd = win.NativeWindowHandle
     if not _user32.IsIconic(hwnd):
-        return
+        if not _page_asleep(win):
+            return
+        _user32.ShowWindow(hwnd, 7)  # SW_SHOWMINNOACTIVE
+        time.sleep(0.3)
     _user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
-    _user32.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x13)  # HWND_BOTTOM, keep place and focus
     _CACHE.pop(hwnd, None)
-    time.sleep(0.6)  # let it draw
+    for _ in range(25):  # a page takes up to ~3 s to list itself
+        time.sleep(0.2)
+        if not _page_asleep(win):
+            break
+    _user32.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x13)  # HWND_BOTTOM, keep place and focus
+
+
+def _give_back(was: int, win: Any) -> None:
+    """Some apps jump forward when operated: return to the window you were in."""
+    if _user32.GetForegroundWindow() == win.NativeWindowHandle != was:
+        focus(was)
+
+
+def _bring_into_view(win: Any, name: str) -> bool:
+    """Scroll to an item that exists but isn't on screen: an older chat in a sidebar."""
+    from uiautomation import uiautomation as U
+
+    want = name.lower().strip()
+    iu = U._AutomationClient.instance().IUIAutomation
+    req = iu.CreateCacheRequest()
+    for prop in (30005, 30003):  # Name, ControlType
+        req.AddProperty(prop)
+    req.TreeFilter = iu.RawViewCondition
+    hits = win.Element.FindAllBuildCache(  # everything that can be scrolled to
+        4, iu.CreatePropertyCondition(30035, True), req
+    )
+    best = None
+    for i in range(hits.Length):
+        e = hits.GetElement(i)
+        label = (e.CachedName or "").lower().strip()
+        kind = U.ControlTypeNames.get(e.CachedControlType, "")
+        if want in label and kind in _CLICKABLE:
+            if best is None or len(label) < len(best[0]):  # the tightest match
+                best = (label, e)
+    p = best and U.Control.CreateControlFromElement(best[1]).GetPattern(10017)
+    if not p:
+        return False
+    p.ScrollIntoView(waitTime=0.3)
+    return True
 
 
 def _handles(win: Any, el: _El) -> list[Any]:
@@ -842,7 +896,10 @@ def _fill_behind(win: Any, el: _El, text: str) -> str:
     if p is None or p.IsReadOnly:
         return _needs_front(f"typing into {el.name}", win)
     before = p.Value or ""
-    p.SetValue(before + text, waitTime=0.2)
+    was = _user32.GetForegroundWindow()
+    # an empty rich editor reads as a line break: don't keep that as a first line
+    p.SetValue(before + text if before.strip() else text, waitTime=0.2)
+    _give_back(was, win)
     after = p.Value or ""
     if re.sub(r"\s+", "", text) in re.sub(r"\s+", "", after):
         return f"Typed into {el.name} in {win.Name}, in the background."
@@ -1111,6 +1168,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             else:
                 target = str(args.get("name", "")).strip()[:100]
                 ctrl = _find(win, target) if target else None
+                if ctrl is None and target and _bring_into_view(win, target):
+                    ctrl = _find(win, target)
             if ctrl is None:
                 return (
                     f"I couldn't find “{target}” in {win.Name}. Try desktop_elements to see "
@@ -1238,9 +1297,8 @@ def execute(action: str, args: dict[str, Any]) -> str:
                 )
                 if not behind and not args.get("approved"):
                     return _needs_front(f"clicking “{ctrl.name}”", win)
-                # some apps jump forward when pressed: give you your window back
-                if behind and _user32.GetForegroundWindow() == win.NativeWindowHandle:
-                    focus(was)
+                if behind:
+                    _give_back(was, win)
             if not behind:
                 focus(win.NativeWindowHandle)
                 click_at(
