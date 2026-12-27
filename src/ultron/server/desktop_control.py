@@ -958,8 +958,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 str(args.get("text", ""))[:2000],
                 str(args.get("field", "") or "").strip(),
             )
-            if re.search(lang.SECRET_FIELD, field, re.I):
-                return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
+            secret = "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
             if args.get("id") is not None:
                 ctrl, why = _numbered(win, args["id"])
                 if ctrl is None:
@@ -967,6 +966,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 field = ctrl.name
             elif field:
                 ctrl = _find(win, field)
+            if re.search(lang.SECRET_FIELD, field, re.I):
+                return secret  # by name or by number
             if field:
                 if ctrl is None:
                     return f"I couldn't find a field called {field} in {win.Name}."
@@ -980,6 +981,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             focused = auto.GetFocusedControl()
             if focused is not None and getattr(focused, "IsPassword", False):
                 return "The focused field is a password field, so I won't type into it."
+            if focused is not None and focused.ControlTypeName == "EditControl":
+                if re.search(lang.SECRET_FIELD, focused.Name or "", re.I):
+                    return secret
             if GLIDE and not field and focused is not None:  # Pilot: fly to the field
                 r = focused.BoundingRectangle
                 if r.right > r.left:

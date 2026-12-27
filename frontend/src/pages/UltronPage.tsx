@@ -13,6 +13,7 @@ import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE } from '../components/UltronTour';
+import { UltronPermissions } from '../components/UltronPermissions';
 import { UltronVoiceSettings } from '../components/UltronVoiceSettings';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -2010,6 +2011,10 @@ export function UltronPage() {
               >
                 {t('Reset my voice and start fresh')}
               </button>
+            </fieldset>
+            <fieldset>
+              <legend>操作范围和权限</legend>
+              <UltronPermissions />
             </fieldset>
             <fieldset>
               <legend>{t('Owner lock')}</legend>

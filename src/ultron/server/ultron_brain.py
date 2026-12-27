@@ -29,7 +29,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from ultron import lang
+from ultron import lang, permissions
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -240,6 +240,22 @@ TOOLS = [
                         "enum": ["today", "yesterday", "week", "month", "all"],
                     }
                 },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "my_permissions",
+            "description": "Your own real rules: what you can do, do without asking, ask first or refuse. "
+            "Use it when the user asks what you can or can't do, whether you work with the screen off, "
+            "locked, covered or minimized, how to stop you, or what leaves the PC. Never answer those from memory.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "enum": list(permissions.sections())}
+                },
+                "required": ["topic"],
             },
         },
     },
@@ -807,6 +823,11 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
             from ultron.server import usage_meter
 
             return json.dumps(usage_meter.summary(args.get("period", "today")))
+        if name == "my_permissions":
+            parts = permissions.sections()
+            return parts.get(str(args.get("topic", ""))) or (
+                "Pick a topic: " + ", ".join(parts)
+            )
         if name == "app_usage":
             from ultron.server import app_tracker
 
@@ -1965,6 +1986,13 @@ def _check(request: Request, json_body: bool = False) -> None:
         "application/json"
     ):
         raise HTTPException(status_code=415, detail="JSON required")
+
+
+@ultron_router.get("/v1/ultron/permissions")
+def ultron_permissions(request: Request) -> dict[str, str]:
+    """What Ultron may do, asks first and refuses (shown in the window's settings)."""
+    _check(request)
+    return {"text": permissions.text()}
 
 
 @ultron_router.get("/v1/ultron/apps")
