@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Fake Chat</title>
+<style>body{margin:0;font:14px sans-serif;display:flex;height:100vh}nav{width:220px;overflow:auto;border-right:1px solid #999}
+nav a{display:block;padding:8px}main{flex:1;padding:10px;overflow:auto}#ed{border:1px solid #666;min-height:40px;padding:6px}
+.card{padding:8px;margin:4px;background:#def;width:200px;user-select:none}#menu{position:fixed;background:#fff;border:1px solid #000;display:none}</style>
+<nav id="nav" aria-label="Chats"></nav>
+<main><h2 id="where">Home</h2>
+<div id="ed" role="textbox" aria-label="Write your prompt" contenteditable="true"></div>
+<div id="tip"></div>
+<input id="inp" aria-label="Plain field"><button id="send">Send message</button><button id="other">New chat</button>
+<div id="cards"><div class="card" role="button" draggable="true" id="c1">Card one</div><div class="card" role="button" draggable="true" id="c2">Card two</div></div>
+<div class="card" role="button" id="slide" style="touch-action:none">Slider knob</div>
+<div id="menu" role="menu"><div role="menuitem" tabindex="0" id="ren">Rename</div><div role="menuitem" tabindex="0">Archive</div></div></main>
+<script type="module">
+const log=(...a)=>fetch('/log',{method:'POST',body:JSON.stringify(a)});
+const $=id=>document.getElementById(id);
+for(let i=1;i<=60;i++){const a=document.createElement('a');a.href='#'+i;a.textContent=i===55?'Ultron project':'Chat number '+i;a.onclick=e=>{e.preventDefault();$('where').textContent=a.textContent;log('section',a.textContent)};$('nav').append(a)}
+$('inp').oninput=()=>log('plain',$('inp').value);
+$('send').onclick=()=>log('send',window.ed?ed.getText():$('ed').innerText); $('other').onclick=()=>log('newchat');
+document.addEventListener('keydown',e=>log('key',(e.ctrlKey?'ctrl+':'')+(e.shiftKey?'shift+':'')+e.key,document.activeElement.id||document.activeElement.className));
+$('other').oncontextmenu=e=>{e.preventDefault();$('menu').style.display='block';log('contextmenu','New chat')};
+$('ren').onclick=()=>{log('rename');$('menu').style.display='none'};
+$('c1').ondragstart=()=>log('dragstart');$('c2').ondragover=e=>e.preventDefault();$('c2').ondrop=()=>log('drop','c1->c2');
+let on=0;$('slide').onpointerdown=e=>{on=1;$('slide').setPointerCapture(e.pointerId);log('grab')};$('slide').onpointerup=e=>{if(on)log('released',Math.round(e.clientX),Math.round(e.clientY));on=0};
+document.addEventListener('visibilitychange',()=>log('visible',document.visibilityState));
+try{const {Editor}=await import('https://esm.sh/@tiptap/core@2.11.5');const S=(await import('https://esm.sh/@tiptap/starter-kit@2.11.5')).default;
+$('ed').remove();window.ed=new Editor({element:$('tip'),extensions:[S],editorProps:{attributes:{role:'textbox','aria-label':'Write your prompt'}},onUpdate:({editor})=>log('editor',editor.getText())});log('ready','tiptap')}catch(e){log('ready','plain '+e)}
+</script>
