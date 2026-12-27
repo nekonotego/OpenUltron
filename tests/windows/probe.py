@@ -32,6 +32,31 @@ def step(name, fn):
     return out
 run=lambda n,**a: d.run(n,{"app":"Fake Chat",**a},"")
 print("pad",pad,"page",page,"log",LOG)
+
+def names():
+    with auto.UIAutomationInitializerInThread():
+        return [e.name for e in d._snapshot(d._window("Fake Chat"),fresh=True)][:12]
+def wake_alpha():
+    ex=u32.GetWindowLongW(page,-20); u32.SetWindowLongW(page,-20,ex|0x80000|0x20); u32.SetLayeredWindowAttributes(page,0,1,2)
+    try:
+        u32.SetWindowPos(page,0,0,0,0,0,0x13)
+        for i in range(10):
+            time.sleep(.2); n=names()
+            if "New chat" in n: break
+        print("  alpha wake after",i,LOG[-2:])
+    finally:
+        u32.SetWindowPos(page,pad,0,0,0,0,0x13); u32.SetWindowLongW(page,-20,ex)
+    return names()
+def wake_flash():
+    u32.SetWindowPos(page,0,0,0,0,0,0x13)
+    for i in range(20):
+        time.sleep(.1); n=names()
+        if "New chat" in n: break
+    print("  flash wake after",i,LOG[-2:]); u32.SetWindowPos(page,pad,0,0,0,0,0x13); return names()
+step("names asleep",names); time.sleep(3); step("names asleep 2",names)
+step("wake alpha",wake_alpha); time.sleep(3)
+if "New chat" not in names(): step("wake flash",wake_flash)
+time.sleep(3); step("names after",names)
 step("list",lambda:run("desktop_elements"))
 step("button",lambda:run("desktop_click",name="New chat"))
 step("editor type",lambda:run("desktop_type",field="Write your prompt",text="你好 Claude"))
