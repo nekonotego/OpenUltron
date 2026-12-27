@@ -1785,7 +1785,8 @@ class Widget:
         img = activity_bar.render(state, a["text"], a["step"], secs, turn, self.pill_k)
         self.bar_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.bar_label.configure(image=self.bar_img)
-        self.bar.geometry("+%d+%d" % self._bar_place(*img.size))
+        (w, h), (x, y) = img.size, self._bar_place(*img.size)
+        self.bar.geometry(f"{w}x{h}+{x}+{y}")
         if not shown:
             self.bar.deiconify()
         self.bar.attributes("-topmost", True)

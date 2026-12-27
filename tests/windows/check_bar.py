@@ -5,6 +5,7 @@ Run by .github/workflows/windows-hands.yml."""
 
 import base64
 import ctypes
+import ctypes.wintypes
 import io
 import subprocess
 import sys
@@ -46,8 +47,9 @@ def spin(secs: float) -> None:
 
 
 def box(win) -> tuple[int, int, int, int]:  # noqa: ANN001
-    x, y = win.winfo_rootx(), win.winfo_rooty()
-    return x, y, x + win.winfo_width(), y + win.winfo_height()
+    r = ctypes.wintypes.RECT()  # Windows' own answer, not Tk's memory of it
+    u32.GetWindowRect(u32.GetParent(win.winfo_id()), ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
 
 
 def photo(name: str) -> None:
@@ -58,7 +60,18 @@ def photo(name: str) -> None:
     print(f"IMG {name} {base64.b64encode(out.getvalue()).decode()}")
 
 
+def who() -> str:
+    c = auto.ControlFromHandle(u32.GetForegroundWindow())
+    return f"{c.Name if c else None!r} (orb {hex(u32.GetParent(w.win.winfo_id()))})"
+
+
 spin(4)
+check("the orb didn't take the keyboard", u32.GetForegroundWindow() == front, who())
+u32.keybd_event(0x12, 0, 0, 0)  # Alt lets this script give Notepad the front
+u32.SetForegroundWindow(front)
+u32.keybd_event(0x12, 0, 2, 0)
+spin(1)
+check("Notepad in front", u32.GetForegroundWindow() == front, who())
 check("nothing to say, nothing shown", not w.bar.winfo_viewable())
 
 now = time.time()
@@ -70,7 +83,7 @@ check("shown while working", bool(w.bar.winfo_viewable()), bar)
 sw, sh = w.root.winfo_screenwidth(), w.root.winfo_screenheight()
 check("on the screen", 0 <= bar[0] and bar[2] <= sw and bar[3] <= sh, (sw, sh))
 check("beside the orb, not over it", bar[2] <= orb[0] or bar[0] >= orb[2], orb)
-check("the keyboard stays where it was", u32.GetForegroundWindow() == front)
+check("the keyboard stays where it was", u32.GetForegroundWindow() == front, who())
 photo("working")
 
 mid = ((bar[0] + bar[2]) // 2, (bar[1] + bar[3]) // 2)
@@ -86,7 +99,8 @@ app.activity = {"state": "waiting", "text": "等您同意", "step": 4, "since": 
 app.activity["took"] = 9.0
 spin(0.6)
 photo("waiting")
-check("still not in front", u32.GetForegroundWindow() == front)
+check("still not in front", u32.GetForegroundWindow() == front, who())
+check("stays beside the orb when shorter", 0 < orb[0] - box(w.bar)[2] < 20, box(w.bar))
 
 w.win.geometry(f"+20+{orb[1]}")  # you dragged the orb to the left edge
 app.activity["step"] = 5
