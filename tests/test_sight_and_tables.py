@@ -68,6 +68,7 @@ def test_a_failing_ai_is_left_alone_for_a_while(monkeypatch):
 def window(desktop, monkeypatch):  # noqa: F811
     from types import SimpleNamespace as NS
 
+    pytest.importorskip("PIL")
     from PIL import Image, ImageGrab
 
     d = desktop

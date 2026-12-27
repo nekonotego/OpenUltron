@@ -204,6 +204,14 @@ check(
     took + f"{got} {out} {seen}",
 )
 
+from ultron.server.assistant_tools import _print_window  # noqa: E402
+
+sizes = set()
+for _ in range(60):  # it used to fail now and then
+    pic, _why = _print_window(page, "Fake Sheets")
+    sizes.add(pic.size if pic else None)
+check("60 pictures of a covered window", len(sizes) == 1 and None not in sizes, sizes)
+
 # the real thing: LibreOffice Calc
 office = Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
 if office.exists():

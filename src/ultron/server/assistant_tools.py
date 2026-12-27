@@ -491,7 +491,29 @@ def _print_window(hwnd, app: str):
 
     from PIL import Image
 
-    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+    # Our own copies, with the types said: handles have 64 bits. On the shared
+    # ctypes.windll another library's types apply, and now and then a handle was
+    # "too long to convert" and the window could not be seen.
+    user32, gdi32 = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+    handle, number = ctypes.c_void_p, ctypes.c_int
+    for f, gives, takes in (
+        (user32.GetWindowRect, number, [handle, handle]),
+        (user32.GetWindowDC, handle, [handle]),
+        (user32.PrintWindow, number, [handle, handle, wintypes.UINT]),
+        (user32.ReleaseDC, number, [handle, handle]),
+        (gdi32.CreateCompatibleDC, handle, [handle]),
+        (gdi32.CreateCompatibleBitmap, handle, [handle, number, number]),
+        (gdi32.SelectObject, handle, [handle, handle]),
+        (gdi32.DeleteObject, number, [handle]),
+        (gdi32.DeleteDC, number, [handle]),
+        (
+            gdi32.GetDIBits,
+            number,
+            [handle, handle, wintypes.UINT, wintypes.UINT, handle, handle]
+            + [wintypes.UINT],
+        ),
+    ):
+        f.restype, f.argtypes = gives, takes
     rect = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     w, h = rect.right - rect.left, rect.bottom - rect.top
