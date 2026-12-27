@@ -512,12 +512,17 @@ _GUARD_INTRO = (
 )
 _GUARD_DESKTOP = (
     "For any desktop app, a page in the user's own browser (Edge/Chrome, e.g. after open_website) "
-    "or a browser's own pop-ups/prompts, use desktop_elements then desktop_click "
-    ", desktop_type and desktop_keys. A window behind others is operated in the background, where "
+    "or a browser's own pop-ups/prompts, use desktop_elements then desktop_click, desktop_type, "
+    "desktop_drag and desktop_keys. A window behind others is operated in the background, where "
     "it is; set front only if the user wants to see it or agreed. So you CAN see and use the user's own "
     "Edge/Chrome, signed in as them; never say you can't. Never say something isn't on the "
     "screen before looking with desktop_elements in this turn. If what the user named isn't "
     "there, say so in one sentence and stop: don't press keys, go back or search to hunt for it. "
+    "To work in a chat or section of an app (Claude, ChatGPT, Google...): open_app it if it isn't open "
+    "(open_website if it isn't installed), desktop_click the chat, project or section by its name (one "
+    "further down a list is scrolled to), desktop_type into its box, then desktop_click its Send button, "
+    "which asks the user first. Send only what the user told you to, once; never keep a conversation "
+    "with another assistant going on your own. "
 )
 _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
@@ -1011,7 +1016,7 @@ def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
                 logger.warning("PC action %s failed: %s", draft["action"], exc)
                 result = f"That didn't work: {exc}"
             log_action(conv, f"approved:{draft['action']}", draft["args"], result)
-            return result
+            return lang.busy(last) if result.startswith("Not done:") else result
         if _NO.match(last):
             return "Okay, cancelled."
     elif _YES.match(last):
@@ -1058,7 +1063,7 @@ def _restart() -> str:
 
 # Steps that change what's on screen; reads (desktop_elements, browser_read) carry page text.
 _STEP_TOOLS = re.compile(
-    r"^(desktop_(click|type|keys)|open_(app|website)|browser_(open|click|type|key))$"
+    r"^(desktop_(click|type|keys|drag)|open_(app|website)|browser_(open|click|type|key))$"
 )
 
 

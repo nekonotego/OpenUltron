@@ -282,6 +282,19 @@ def stopped(said: str) -> str:
     return _STOPPED[fixed_reply() or text_language(said)]
 
 
+_BUSY = {
+    "zh": "先生，您正在用电脑，我没有打断，这一步还没做。需要时请再说一次。",
+    "ja": "PCをお使い中でしたので、まだ実行していません。必要でしたら、もう一度お願いします。",
+    "es": "Estaba usando el PC y no quise interrumpir: aún no lo he hecho. Pídamelo de nuevo.",
+    "en": "You were using the PC, so I didn't interrupt: it isn't done yet. Ask me again.",
+}
+
+
+def busy(said: str) -> str:
+    """An approved step that needed the front while your hands were on the PC."""
+    return _BUSY[fixed_reply() or text_language(said)]
+
+
 def not_heard(code: str | None = None) -> str:
     return _NOT_HEARD.get(fixed_reply() or code or primary(), _NOT_HEARD["en"])
 

@@ -16,8 +16,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install uiautomation psutil pillow httpx pytest
-      - run: python tests/windows/probe.py
+      - run: pip install uiautomation psutil pillow httpx
+      - run: python tests/windows/check_hands.py
         env:
           PYTHONPATH: src
           PYTHONUTF8: "1"
