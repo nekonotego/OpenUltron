@@ -1,0 +1,23 @@
+# Ultron's hands on a real Windows desktop: background clicks, typing, menus, drags.
+name: windows-hands
+on:
+  push:
+    branches: [zh-voice]
+    paths: [src/ultron/server/desktop_control.py, src/ultron/server/pc_control.py, tests/windows/**, .github/workflows/windows-hands.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hands:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install uiautomation psutil pillow httpx pytest
+      - run: python tests/windows/probe.py
+        env:
+          PYTHONPATH: src
+          PYTHONUTF8: "1"
