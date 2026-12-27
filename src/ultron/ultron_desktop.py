@@ -69,6 +69,9 @@ _DEFAULTS = {
     # Talk without "Ultron" even with the window closed. Each sentence must still be
     # your voice (voiceprint) and pass the "said to Ultron?" check.
     "always_talk": False,
+    # Ultron's answer as text on the screen while its window isn't in view:
+    # center, bottom, top or off (ultron.caption)
+    "caption": "center",
 }
 _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
@@ -612,6 +615,8 @@ class Mouth:
         self.turn: Turn | None = None  # timing of the spoken turn being answered
         self.last_spoke = 0.0
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
+        self.you, self.caption = "", []  # what you said, and the answer to it so far
+        self.asked = 0.0
         self._sapi = None
         from ultron import ultron_voice
         from ultron.aec import EchoCanceller
@@ -700,7 +705,10 @@ class Mouth:
             if gen != self.gen:
                 continue
             self.busy = True
+            if time.time() - max(self.last_spoke, self.asked) > 60:
+                self.you, self.caption = "", []  # a reminder, not an answer
             self.said.append((time.time(), text))
+            self.caption.append(text)
             try:
                 if gen == self.gen:
                     if audio is not None:
@@ -892,6 +900,8 @@ class Brain:
     def ask(self, text: str, on_text=None) -> str:
         self.history.append({"role": "user", "content": text})
         self._share("user", text)
+        self.mouth.you, self.mouth.caption = text, []  # on the screen at once
+        self.mouth.asked = time.time()
         messages = [
             {"role": "system", "content": self.SYSTEM + lang.reply_rule()},
             {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
@@ -1552,6 +1562,20 @@ def _hud_window() -> int:
     return found[0] if found else 0
 
 
+def hud_in_view() -> bool:
+    """Is Ultron's window on the screen, with its middle not covered?"""
+    from ctypes import wintypes
+
+    user32, hwnd = ctypes.windll.user32, _hud_window()
+    if not hwnd or user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):
+        return False
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    middle = wintypes.POINT((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+    top = user32.GetAncestor(user32.WindowFromPoint(middle), 2)
+    return top & 0xFFFFFFFF == hwnd & 0xFFFFFFFF
+
+
 def open_hud() -> None:
     """Open the HUD in its own app window (no tabs, no address bar) once the web server
     is up, or bring the one already open to the front."""
@@ -1778,23 +1802,62 @@ class Widget:
         ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE: layered, click-through
         user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20)
 
-    def _bar_init(self, tk) -> None:  # noqa: ANN001
-        """The info bar: what Ultron is doing while it works in the background. It takes
-        no focus and lets clicks through, so it is never in the way (or in the way of
-        Ultron's own mouse)."""
-        self.bar = tk.Toplevel(self.root)
-        self.bar.overrideredirect(True)
-        self.bar.attributes("-topmost", True, "-transparentcolor", self.KEY)
-        self.bar.configure(bg=self.KEY)
-        self.bar_label = tk.Label(self.bar, bg=self.KEY, bd=0, highlightthickness=0)
-        self.bar_label.pack()
-        self.bar.withdraw()
-        self.bar_last: tuple = ()
-        self.bar.update_idletasks()
+    def _ghost(self, tk):  # noqa: ANN001, ANN202
+        """A window for a picture that takes no focus and lets clicks through, so it is
+        never in the way (or in the way of Ultron's own mouse)."""
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True, "-transparentcolor", self.KEY)
+        win.configure(bg=self.KEY)
+        label = tk.Label(win, bg=self.KEY, bd=0, highlightthickness=0)
+        label.pack()
+        win.withdraw()
+        win.update_idletasks()
         user32 = ctypes.windll.user32
-        hwnd = user32.GetParent(self.bar.winfo_id())
+        hwnd = user32.GetParent(win.winfo_id())
         ex = user32.GetWindowLongW(hwnd, -20)  # layered, click-through, no focus
         user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20 | 0x08000000)
+        return win, label
+
+    def _bar_init(self, tk) -> None:  # noqa: ANN001
+        """The info bar (what Ultron is doing) and the caption (what it says)."""
+        self.bar, self.bar_label = self._ghost(tk)
+        self.cap, self.cap_label = self._ghost(tk)
+        self.bar_last: tuple = ()
+        self.cap_last: tuple = ()
+
+    def _caption_frame(self) -> None:
+        """Your words and Ultron's answer, while its window isn't there to show them."""
+        from PIL import ImageTk
+
+        from ultron import caption
+
+        mouth, place = self.app.mouth, self.app.s.get("caption", "center")
+        said = caption.joined(mouth.caption[-3:])  # subtitles: what it says now
+        quiet = time.time() - max(mouth.last_spoke, mouth.asked)
+        # Gone 3 s after the last word. With no answer yet it waits for one, but not in
+        # the middle of a job: the info bar shows that.
+        busy = self.app.activity.get("state") == "working"
+        stay = mouth.speaking or quiet < (3 if said or busy else 20)
+        if not (mouth.you or said) or not stay or place == "off" or hud_in_view():
+            if self.cap_last:
+                self.cap.withdraw()
+                self.cap_last = ()
+            return
+        frame = (mouth.you, said, place)
+        if frame == self.cap_last:
+            return
+        shown, self.cap_last = bool(self.cap_last), frame
+        img = caption.render(mouth.you, said, self.pill_k)
+        self.cap_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
+        self.cap_label.configure(image=self.cap_img)
+        if not shown:
+            self.cap.deiconify()
+        self.cap.attributes("-topmost", True)
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        (w, h), gap = img.size, round(70 * self.pill_k)
+        y = {"top": gap, "bottom": sh - h - gap}.get(place, (sh - h) // 2)
+        self.cap.geometry(f"{w}x{h}+{(sw - w) // 2}+{y}")
 
     def _bar_frame(self) -> None:
         from PIL import ImageTk
@@ -1885,9 +1948,11 @@ class Widget:
         self._pill_frame()
         try:
             self._bar_frame()
-        except Exception:  # the bar must never freeze the orb
-            log.exception("Info bar not drawn")
-            self.app.activity = {}
+            self._caption_frame()
+        except Exception:  # these must never freeze the orb
+            log.exception("Info bar or caption not drawn")
+            self.app.activity, self.app.mouth.you = {}, ""
+            self.app.mouth.caption = []
         self.tick += 1
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
@@ -2130,6 +2195,27 @@ class UltronApp:
                 checked=lambda _i: self.s.get("widget", True),
             ),
             Item(
+                lang.menu("Show answers on the screen"),
+                pystray.Menu(
+                    *[
+                        Item(
+                            lang.menu(label),
+                            self._set_caption(place),
+                            checked=lambda _i, p=place: (
+                                self.s.get("caption", "center") == p
+                            ),
+                            radio=True,
+                        )
+                        for place, label in (
+                            ("center", "In the middle"),
+                            ("bottom", "At the bottom"),
+                            ("top", "At the top"),
+                            ("off", "Off"),
+                        )
+                    ]
+                ),
+            ),
+            Item(
                 lang.menu('Listening ("Ultron")'),
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
@@ -2177,6 +2263,13 @@ class UltronApp:
             pystray.Menu.SEPARATOR,
             Item(lang.menu("Quit Ultron"), self.quit),
         )
+
+    def _set_caption(self, place: str):  # noqa: ANN202
+        def fn(_icon, _item) -> None:  # noqa: ANN001
+            self.s["caption"] = place
+            save_settings(self.s)
+
+        return fn
 
     def toggle_widget(self) -> None:
         self.s["widget"] = not self.s.get("widget", True)

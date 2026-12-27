@@ -1,8 +1,8 @@
 """Ultron's own eyes: the words drawn in a window and where they are, read on this PC.
 
-For what Windows has no names for: cells of a sheet, a drawing, a game's menu. No picture
-leaves the PC or is written to disk; the AI gets words and places, like button names.
-Like eyes, it looks again only where something changed. Model: PP-OCR (Chinese,
+For what Windows has no names for: cells of a sheet, a drawing, a game's menu. No
+picture leaves the PC or is written to disk; the AI gets words and places, like button
+names. Like eyes, it looks again only where something changed. Model: PP-OCR (Chinese,
 Japanese, English, Spanish...) through RapidOCR, both Apache-2.0, about 240 MB while in
 use and dropped after two idle minutes."""
 
@@ -104,6 +104,18 @@ def _whole(box: tuple[int, int, int, int], words: list[Word], size: Any) -> Any:
     return max(0, grown[0]), max(0, grown[1]), min(w_, grown[2]), min(h, grown[3])
 
 
+def _in_rows(words: list[Word]) -> list[Word]:
+    """Reading order: words of about the same height are one row, left to right."""
+    rows: list[list[Word]] = []
+    for k in sorted(words, key=lambda k: k.y + k.h / 2):
+        last = rows[-1][-1] if rows else None
+        if last and abs(k.y + k.h / 2 - last.y - last.h / 2) < 0.5 * min(k.h, last.h):
+            rows[-1].append(k)
+        else:
+            rows.append([k])
+    return [k for row in rows for k in sorted(row, key=lambda k: k.x)]
+
+
 def look(window: int, picture: Any) -> list[Word]:
     """The words in *picture* (a PIL image of that window), top to bottom."""
     import numpy as np
@@ -121,7 +133,7 @@ def look(window: int, picture: Any) -> list[Word]:
                 words = [k for k in old[1] if not any(_touch(k, b) for b in part)]
         for b in boxes:
             words += [k for k in _read(img, b) if k not in words]
-        words.sort(key=lambda k: (k.y + k.h // 2, k.x))
+        words = _in_rows(words)
         _SEEN.clear()  # one window at a time: a picture is about 7 MB
         _SEEN[window] = (img, words, time.time())
         timer = threading.Timer(IDLE_S + 1, _rest)

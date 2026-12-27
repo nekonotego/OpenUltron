@@ -36,6 +36,9 @@ app = SimpleNamespace(
 )
 app.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
 app.toggle_widget = lambda: None
+app.mouth = SimpleNamespace(
+    you="", caption=[], speaking=False, last_spoke=0.0, asked=0.0
+)
 w = desk.Widget(app)
 
 
@@ -122,6 +125,36 @@ app.pilot = ""
 app.activity = {"state": "", "text": "", "step": 0, "since": 0.0, "took": 0.0}
 spin(0.6)
 check("gone when it's over", not w.bar.winfo_viewable())
+
+# the caption: your words and Ultron's answer, while its window isn't in view
+check("no caption without an answer", not w.cap.winfo_viewable())
+app.mouth.you, app.mouth.asked = "帮我查一下 16GB 的内存多少钱", time.time()
+spin(0.6)
+check("caption: what it heard, at once", bool(w.cap.winfo_viewable()), box(w.cap))
+app.mouth.caption = ["BIWIN 的 16GB 最便宜，32,230 日元，有库存。", "要我填进表格吗？"]
+app.mouth.speaking = True
+spin(0.6)
+cap = box(w.cap)
+middle = abs((cap[0] + cap[2]) - sw) < 8 and abs((cap[1] + cap[3]) - sh) < 8
+check("caption in the middle", middle, (cap, sw, sh))
+check("the keyboard stays", u32.GetForegroundWindow() == front, who())
+mid = ctypes.wintypes.POINT((cap[0] + cap[2]) // 2, (cap[1] + cap[3]) // 2)
+mine = (u32.GetParent(w.cap.winfo_id()), w.cap.winfo_id())
+check("clicks go through it", u32.WindowFromPoint(mid) not in mine)
+img, out = ImageGrab.grab(), io.BytesIO()
+img.save(out, "PNG")
+print(f"IMG caption {base64.b64encode(out.getvalue()).decode()}")
+app.s["caption"] = "bottom"
+spin(0.6)
+check("caption at the bottom", box(w.cap)[3] > sh * 0.8, box(w.cap))
+app.mouth.speaking, app.mouth.last_spoke = False, time.time()
+spin(3.6)
+check("gone after the last word", not w.cap.winfo_viewable())
+real, desk.hud_in_view = desk.hud_in_view, lambda: True
+app.mouth.speaking = True
+spin(0.6)
+check("not while Ultron's window shows it", not w.cap.winfo_viewable())
+check("no Ultron window here", real() is False)
 
 print(f"\n{len(FAILED)} failed: {FAILED}" if FAILED else "\nall passed")
 sys.exit(bool(FAILED))

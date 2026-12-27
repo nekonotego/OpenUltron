@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from ultron import lang
+from ultron.server import tasks
 
 # state: "" (nothing), working, waiting (for your yes), done, stopped
 STATE: dict[str, Any] = {"turn": 0, "state": "", "text": "", "step": 0}
@@ -29,6 +30,7 @@ _LABELS: dict[str, dict[str, str]] = {
     "open_app": {"zh": "打开[ {name}]", "ja": "[{name} を]起動", "es": "Abriendo[ {name}]", "en": "Opening[ {name}]"},
     "open_website": {"zh": "打开[ {name}]", "ja": "[{name} を]開く", "es": "Abriendo[ {name}]", "en": "Opening[ {name}]"},
     "web_search": {"zh": "上网查[：{name}]", "ja": "検索中[：{name}]", "es": "Buscando[: {name}]", "en": "Searching[: {name}]"},
+    "read_pages": {"zh": "在后台读网页", "ja": "裏でページを読む", "es": "Leyendo páginas en segundo plano", "en": "Reading pages in the background"},
     "read_screen": {"zh": "看屏幕[：{app}]", "ja": "画面を読む[：{app}]", "es": "Leyendo la pantalla[: {app}]", "en": "Reading the screen[: {app}]"},
     "check_email": {"zh": "查看邮件", "ja": "メールを確認", "es": "Mirando el correo", "en": "Checking mail"},
     "find_files": {"zh": "找文件[：{name}]", "ja": "ファイルを検索[：{name}]", "es": "Buscando archivos[: {name}]", "en": "Finding files[: {name}]"},
@@ -115,6 +117,10 @@ def now() -> dict[str, Any]:
     ):
         s["state"] = ""
     title = _STATES.get(s["state"], {}).get(_code(), "")
+    if (t := tasks.NOW) and t.turn == s["turn"] and s["state"] == "working":
+        s["text"] = " · ".join(x for x in (t.progress(), s["text"]) if x)
+    if s["state"] == "done" and t and t.turn == s["turn"] and t.title:
+        s["text"] = t.title
     s["text"] = "：".join(x for x in (title, s["text"]) if x) if title else s["text"]
     if title and _code() in ("en", "es"):
         s["text"] = s["text"].replace("：", ": ", 1)

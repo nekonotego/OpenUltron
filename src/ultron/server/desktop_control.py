@@ -1228,11 +1228,12 @@ _POINT_SHARP = (
 
 def _picture(win: Any, behind: bool) -> tuple[Any, tuple[int, int, int, int]] | None:
     """The window as it looks now (never written to disk), and its place on screen."""
-    r = win.BoundingRectangle
-    if behind:  # the window draws itself, whatever covers it
-        from ultron.server.assistant_tools import _print_window
+    from ultron.server.assistant_tools import _print_window
 
-        img, _why = _print_window(win.NativeWindowHandle, win.Name)
+    # The window draws itself: whatever covers it, Ultron's own caption too, isn't in it.
+    r = win.BoundingRectangle
+    img, _why = _print_window(win.NativeWindowHandle, win.Name)
+    if img or behind:
         return img and (img, (r.left, r.top, r.right, r.bottom))
     from PIL import ImageGrab
 

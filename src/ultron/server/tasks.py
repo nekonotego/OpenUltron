@@ -25,11 +25,39 @@ class Task:
         self.found: list[str] = []  # what each step gave, for "how far are you?"
         self.notes: list[str] = []  # what you added meanwhile
         self.hold = 0.0  # the hands wait until then
+        self.title, self.parts, self.part = "", [], 0  # its plan, for longer jobs
         self.lock = threading.Lock()
 
     def step(self, name: str, args: dict[str, Any], result: str) -> None:
         self.busy = self.busy or name.startswith(HANDS) or bool(self.found)
-        self.found.append(f"{name} {str(args)[:100]} -> {result[:400]}")
+        room = 1500 if name in ("read_pages", "web_search") else 400
+        self.found.append(f"{name} {str(args)[:100]} -> {result[:room]}")
+
+    def plan(self, args: dict[str, Any]) -> str:
+        """job_plan: the parts of a longer job, and the one it is at."""
+        parts = [" ".join(str(p).split())[:40] for p in args.get("parts") or []][:8]
+        if len(parts) > 1:
+            self.parts, self.part = [p for p in parts if p], 1
+            self.title = " ".join(str(args.get("title") or "").split())[:30]
+        now = args.get("now")
+        if isinstance(now, int) and 1 <= now <= len(self.parts):
+            self.part = now
+        if not self.parts:
+            return "Give title and at least two parts first."
+        return (
+            f"Now at part {self.part} of {len(self.parts)}: {self.parts[self.part - 1]}"
+        )
+
+    @property
+    def rounds(self) -> int:
+        """Steps it may take: 12, or up to 60 with a plan you can follow."""
+        return min(60, 12 * len(self.parts)) if self.parts else 12
+
+    def progress(self) -> str:
+        """For the info bar: "2/3 查价格"."""
+        if not self.parts or self.done:
+            return ""
+        return f"{self.part}/{len(self.parts)} {self.parts[self.part - 1]}"
 
     def add(self, note: str) -> bool:
         """Put something into the job. False: it just ended."""

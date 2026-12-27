@@ -58,6 +58,12 @@ def test_it_looks_again_only_where_something_changed(reader):
     assert reader.pixels[1] < 0.05 * reader.pixels[0]
 
 
+def test_a_table_reads_row_by_row():
+    w = [eyes.Word("760", 200, 39, 30, 14), eyes.Word("food", 20, 42, 40, 14)]
+    w += [eyes.Word("item", 20, 20, 40, 14), eyes.Word("price", 200, 21, 40, 14)]
+    assert [k.text for k in eyes._in_rows(w)] == ["item", "price", "food", "760"]
+
+
 def test_a_word_that_went_away_is_gone(reader):
     eyes.look(1, screen(A, B))
     assert [w.text for w in eyes.look(1, screen(A))] == ["w10"]

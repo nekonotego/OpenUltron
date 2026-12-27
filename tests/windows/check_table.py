@@ -241,7 +241,7 @@ time.sleep(1)
 got = [e[1] for e in LOG[n:] if e[0] == "cell"]
 check(
     "click a cell by sight, behind Notepad",
-    got == ["C3"] and "can't tell" in str(out),
+    got == ["B4"] and "No words" in str(out),
     took + f"{got} {out} {seen}",
 )
 

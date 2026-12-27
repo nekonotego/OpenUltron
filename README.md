@@ -64,6 +64,7 @@ Keys work for Claude, OpenAI, Gemini, DeepSeek, GLM, Kimi, Qwen, MiniMax, Grok, 
 | | |
 |---|---|
 | **Info bar** | Beside the orb on your desktop: what it does now, which step, how long. Red: working. Amber: waiting for your yes. Green: done. It never takes the keyboard or blocks a click, and never shows what is typed |
+| **Answers on the screen** | With Ultron's window closed: what it heard you say and what it answers, in the middle of the screen, at the top, at the bottom, or off (tray menu) |
 | **First-run guide** | Choose an AI, how to talk, what it can do, your voice. No manual needed |
 | **AI panel** | Sign in, paste a key, list the models, test it, in one place. A saved key is never shown again |
 | **Voice panel** | Ultron's voice, any Edge voice, ElevenLabs or your own server, with a test button |
@@ -92,7 +93,9 @@ Keys work for Claude, OpenAI, Gemini, DeepSeek, GLM, Kimi, Qwen, MiniMax, Grok, 
 - Works inside the Claude and ChatGPT apps for you; every send asks first.
 - **Talk to it while it works:** a question ("how far are you?") is answered while its hands go on, "also the 500 GB ones" goes into the running job, and another job or "stop" ends it. Talking over it or closing the window doesn't end a job; it tells you when it's done.
 - **Spreadsheets:** fills and reads tables in Google Sheets, Excel or LibreOffice in one go, checks what arrived, and asks before replacing your cells.
-- **By sight too:** what Windows has no name for (icons, cells, drawings) is found in a picture of that window, also behind others. The picture goes to the AI you chose.
+- **Its own eyes:** words that are only drawn (cells, pictures, a game's menu) are read on your PC, also in windows behind others. No picture is sent or saved, and it looks again only where something changed. Only for an icon without any words, a picture of that window goes to the AI you chose.
+- **Research in the background:** searches, then reads up to 6 pages at once without a window or your sign-ins.
+- **Longer jobs:** split into parts with progress ("2/3 check stock") in the info bar.
 - Reads covered and minimized windows, with a model on your PC.
 
 ### Safety
