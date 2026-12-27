@@ -855,17 +855,16 @@ def _unhide(win: Any) -> None:
     it; raising it doesn't, as Windows won't let us pass the window you work in."""
     hwnd = win.NativeWindowHandle
     web = win.ClassName == "Chrome_WidgetWin_1"
-    if not _user32.IsIconic(hwnd):
-        if not web or not _covered(hwnd):
-            return
-        _user32.ShowWindow(hwnd, 7)  # SW_SHOWMINNOACTIVE
-        time.sleep(0.2)
-    _user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
-    time.sleep(0.6)  # draw, and bring its list up to date
-    for _ in range(20 if web else 0):  # the first time a page takes up to ~3 s
+    if not _user32.IsIconic(hwnd) and not (web and _covered(hwnd)):
+        return
+    for _ in range(4):  # the very first time, a page needs waking twice
+        if not _user32.IsIconic(hwnd):
+            _user32.ShowWindow(hwnd, 7)  # SW_SHOWMINNOACTIVE
+            time.sleep(0.2)
+        _user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+        time.sleep(0.6)  # draw, and bring its list up to date
         if not _page_empty(win):
             break
-        time.sleep(0.2)
     _CACHE.pop(hwnd, None)
     _user32.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x13)  # HWND_BOTTOM, keep place and focus
 
@@ -941,6 +940,16 @@ _ACTS = {
 }
 
 
+def _act(pattern: int, p: Any) -> None:
+    """Use a pattern. A menu item or button that closes itself when pressed can't report
+    back (EVENT_E_ALL_SUBSCRIBERS_FAILED): it was pressed all the same."""
+    try:
+        _ACTS[pattern](p)
+    except Exception as exc:
+        if getattr(exc, "hresult", None) != -2147220991:
+            raise
+
+
 def _press_behind(win: Any, x: int, y: int, double: bool) -> bool:
     """Press the item at this point without the mouse. False: it offers no way to, and
     nothing was done. One attempt only: a second could press it twice."""
@@ -970,7 +979,7 @@ def _press_behind(win: Any, x: int, y: int, double: bool) -> bool:
             if p := c.GetPattern(pattern):
                 if pattern == _LEGACY and not p.DefaultAction:
                     continue
-                _ACTS[pattern](p)
+                _act(pattern, p)
                 return True
     return False
 
@@ -1054,7 +1063,7 @@ def _right_click(win: Any, el: _El, item: str, behind: bool) -> str:
             )
         for pattern in (_INVOKE, _TOGGLE, _LEGACY):
             if p := hit.GetPattern(pattern):
-                _ACTS[pattern](p)
+                _act(pattern, p)
                 time.sleep(0.2)
                 return f"Chose “{hit.Name or item}” in the menu of “{el.name}”."
         return f"“{item}” can't be pressed."

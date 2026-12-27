@@ -45,14 +45,7 @@ bg("editor append",lambda:run("desktop_type",field="Write your prompt",text=" se
 bg("plain type",lambda:run("desktop_type",field="Plain field",text="東京 abc"))
 bg("send approved",lambda:d.execute("click",{"name":"Send message","app":"Fake Chat","approved":True}))
 bg("far section",lambda:run("desktop_click",name="Ultron project"))
-bg("scroll",lambda:run("desktop_keys",keys="pagedown"))
-def debug():
-    with auto.UIAutomationInitializerInThread():
-        w=d._window("Fake Chat"); d._unhide(w); iu=U._AutomationClient.instance().IUIAutomation; r=iu.CreateCacheRequest(); r.AddProperty(30005); r.AddProperty(30003); r.AddProperty(30022); r.TreeFilter=iu.RawViewCondition
-        a=w.Element.FindAllBuildCache(4,iu.CreatePropertyCondition(30035,True),r); b=w.Element.FindAllBuildCache(4,iu.CreateTrueCondition(),r)
-        n=[(b.GetElement(k).CachedName,b.GetElement(k).CachedControlType,b.GetElement(k).CachedIsOffscreen) for k in range(b.Length)]
-        return a.Length,b.Length,[x for x in n if "roject" in (x[0] or "") or "number 6" in (x[0] or "")]
-bg("debug",debug)
+bg("scroll",lambda:run("desktop_keys",keys="pageup"))
 bg("right lists page menu",lambda:run("desktop_click",name="New chat",right=True))
 bg("right chooses",lambda:run("desktop_click",name="New chat",right=True,menu="Rename"))
 bg("right native lists",lambda:run("desktop_click",name="Plain field",right=True))
@@ -61,6 +54,7 @@ bg("right risky",lambda:run("desktop_click",name="New chat",right=True,menu="Del
 bg("ctrl+k",lambda:run("desktop_keys",keys="ctrl+k")); bg("shift+f2",lambda:run("desktop_keys",keys="shift+f2"))
 bg("enter asks",lambda:run("desktop_keys",keys="enter")); bg("enter approved",lambda:d.execute("keys",{"keys":"enter","app":"Fake Chat","front":False}))
 bg("drag pointer",lambda:run("desktop_drag",name="Slider knob",to_name="Send message"))
+bg("drag pointer approved",lambda:d.execute("drag",run("desktop_drag",name="Slider knob",to_name="Send message")["args"]))
 bg("drag html5",lambda:run("desktop_drag",name="Card one",to_name="Card two"))
 u32.ShowWindow(V(page),3); time.sleep(1); 
 def state(): return ("zoomed",u32.IsZoomed(V(page)),"iconic",u32.IsIconic(V(page)))
@@ -74,6 +68,15 @@ pad_run=lambda n,**a:(d.run(n,{"app":"notepad",**a},""),txt())
 back("notepad type",lambda:pad_run("desktop_type",field="Text Editor",text="line one"))
 back("notepad type more",lambda:pad_run("desktop_type",field="Text Editor",text=" two"))
 back("notepad f5",lambda:pad_run("desktop_keys",keys="f5"))
+def dbg():
+    with auto.UIAutomationInitializerInThread():
+        w=d._window("notepad"); e=d._find(w,"Text Editor"); r=[]
+        for c in d._handles(w,e):
+            try: r.append(("ctx",c.ClassName,c.Element.QueryInterface(U._AutomationClient.instance().UIAutomationCore.IUIAutomationElement3).ShowContextMenu()))
+            except Exception as x: r.append(("exc",c.ClassName,repr(x)[:120]))
+        time.sleep(.5); r.append([(t.Name,t.ClassName,t.ControlTypeName,t.ProcessId) for t in auto.GetRootControl().GetChildren()]); r.append([(n,c.ProcessId) for n,c in d._menu_items(w)]); r.append(w.ProcessId)
+    d.press("esc"); return r
+back("notepad dbg",dbg)
 back("notepad menu",lambda:pad_run("desktop_click",name="Text Editor",right=True,menu="Select All"))
 back("notepad ctrl+x",lambda:pad_run("desktop_keys",keys="ctrl+x"))
 from ultron.server import pc_control as pc
