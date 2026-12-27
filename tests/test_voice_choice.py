@@ -3,9 +3,9 @@ import json
 
 import numpy as np
 import pytest
-import soundfile as sf
-
 from ultron import ultron_voice as uv
+
+sf = pytest.importorskip("soundfile")
 
 
 def _wav(seconds: float = 0.1, sr: int = 24000) -> bytes:

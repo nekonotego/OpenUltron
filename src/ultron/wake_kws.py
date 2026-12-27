@@ -107,17 +107,13 @@ def download(code: str, root: Path | None = None) -> Path:
 
 
 def _safe_extract(tar: tarfile.TarFile, root: Path) -> None:
-    """Regular files and folders only, all inside root (also on Python < 3.11.4,
-    which has no extractall(filter=...))."""
+    """Regular files and folders only, all inside root."""
     base = root.resolve()
     for member in tar.getmembers():
         dest = (root / member.name).resolve()
         if not (member.isfile() or member.isdir()) or not dest.is_relative_to(base):
             raise ValueError(f"unsafe path in archive: {member.name}")
-    try:
-        tar.extractall(root, filter="data")
-    except TypeError:  # old Python: members were checked above
-        tar.extractall(root)
+    tar.extractall(root, filter="data")
 
 
 class KeywordWake:

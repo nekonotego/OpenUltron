@@ -86,6 +86,7 @@ def test_judge_endpoint_has_no_tools(monkeypatch):
     ],
 )
 def test_model_by_free_vram(monkeypatch, free, want):
+    pytest.importorskip("ctranslate2")
     import ctranslate2
 
     monkeypatch.delenv("ULTRON_STT_DEVICE", raising=False)

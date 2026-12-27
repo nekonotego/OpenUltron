@@ -51,7 +51,7 @@ jobs:
           path: site/
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.repository_owner == 'codeWithNitish01' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' # forks have no Pages site
     needs: build
     runs-on: ubuntu-latest
     environment:

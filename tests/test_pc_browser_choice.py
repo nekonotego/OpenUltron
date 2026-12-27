@@ -55,7 +55,7 @@ def test_follow_ups_stay_on_the_users_page_and_own_browser_needs_asking(monkeypa
     got = b._prefetch(
         "t", "On the same web page, can you click on discussions?", before
     )
-    assert got and got.startswith("desktop_elements {'app': 'Edge'}")
+    assert got and got.startswith("desktop_elements {'app': 'Edge', 'peek': True}")
     assert b._prefetch("t", "tell me a joke", before) is None
     names = {t["function"]["name"] for t in b._tools(own_browser=False)}
     assert "desktop_click" in names and not any(n.startswith("browser_") for n in names)

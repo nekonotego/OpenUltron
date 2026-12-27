@@ -474,6 +474,7 @@ def test_cuda_dlls_from_the_gpu_extra_are_found(monkeypatch, tmp_path):
 
 def test_short_latin_reply_follows_your_language(monkeypatch, tmp_path):
     """Merged voice settings: "OK." in a Spanish conversation is read in Spanish."""
+    pytest.importorskip("soundfile")
     import io
 
     import numpy as np
@@ -499,6 +500,7 @@ def test_short_latin_reply_follows_your_language(monkeypatch, tmp_path):
 
 
 def test_broken_effect_still_speaks(monkeypatch, tmp_path):
+    pytest.importorskip("soundfile")
     import io
 
     import numpy as np
