@@ -1332,6 +1332,7 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         real = words[0]
     if real:
         payload["name"] = target = real
+    payload["seen"] = bool(words)
     if _RISKY.search(target):
         return {
             "confirm": f"I'm about to click “{target}” in {win.Name}. That may delete, send, buy, "
@@ -1713,6 +1714,13 @@ def execute(action: str, args: dict[str, Any]) -> str:
             if GLIDE:
                 return f"Clicked “{ctrl.name}” in {win.Name}."
             where = f"{win.Name}, in the background" if behind else win.Name
+            if (
+                args.get("seen") and not changed
+            ):  # a drawing: no names that could change
+                return (
+                    f"Clicked “{ctrl.name}” in {where}. Windows can't tell whether that did "
+                    "anything there; look at the window if it matters."
+                )
             return f"Clicked “{ctrl.name}” in {where}" + (
                 "; the page changed. If that was all the user asked, stop and say so."
                 if changed

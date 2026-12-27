@@ -78,7 +78,8 @@ def area(ref: str, rows: list[list[str]] | None) -> tuple[str, int, int] | None:
     if row < 1 or high < 1 or wide < 1 or high * wide > MAX_CELLS:
         return None
     end = f"{_letters(col + wide - 1)}{row + high - 1}"
-    return f"{m[1]}{row}:{end}", high, wide
+    start = f"{m[1]}{row}"
+    return start if start == end else f"{start}:{end}", high, wide
 
 
 def as_text(rows: list[list[str]], wide: int) -> str:
@@ -294,6 +295,11 @@ def _work(win: Any, args: dict[str, Any]) -> Any:
     _set(as_text(rows, wide))
     d.press("ctrl+v")
     time.sleep(0.8 + high * wide / 500)
+    if d._exe(win) == "soffice.bin" and _u32.GetForegroundWindow() != (
+        win.NativeWindowHandle
+    ):  # LibreOffice asks how to split pasted text; by tabs is already chosen
+        d.press("enter")
+        time.sleep(1)
     now = _copy(win, ref)
     want = [
         (i, j)
