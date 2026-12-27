@@ -94,6 +94,14 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     )
 
 
+def _patience(cloud: float) -> httpx.Timeout:
+    """How long to wait for the next word. A stalled cloud model hands over soon; one on
+    this PC, without a graphics card, reads its first question for a minute or more."""
+    return httpx.Timeout(
+        60, read=240 if llm.choice()["provider"] == "ollama" else cloud
+    )
+
+
 def _takes_no_thinking() -> bool:
     """OmniRoute and Ollama understand reasoning_effort "none"; others may refuse it."""
     return llm.choice()["provider"] in ("", "ollama")
@@ -804,7 +812,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
             url,
             json=body,
             headers=headers,
-            timeout=httpx.Timeout(60, read=20),  # a stalled model hands over sooner
+            timeout=_patience(20),
         ) as r:
             if getattr(r, "is_error", False):
                 r.read()
@@ -2707,7 +2715,8 @@ def _ask_chosen(messages: list[dict[str, Any]]) -> dict[str, Any]:
                 return done.value["message"]
     url, headers, body = _stream_request(messages, weather, BRAIN_MODEL)
     names = []
-    with httpx.stream("POST", url, json=body, headers=headers, timeout=60) as r:
+    wait = _patience(60)
+    with httpx.stream("POST", url, json=body, headers=headers, timeout=wait) as r:
         if r.is_error:
             r.read()
             logger.warning("AI test: %s %s", r.status_code, redact(r.text[:300]))

@@ -161,6 +161,15 @@ def test_an_ai_without_a_key_can_be_asked(monkeypatch):
     server.shutdown()
 
 
+def test_a_slow_pc_gets_time_to_answer():
+    """On a PC without a graphics card the first answer took over a minute, and was
+    given up after 20 s."""
+    llm.save({"provider": "ollama"})
+    assert b._patience(20).read >= 180
+    llm.save({"provider": "claude"})
+    assert b._patience(20).read == 20
+
+
 def test_every_setting_in_the_template_is_real():
     """Seven of them were read by nothing: people filled them in for no effect."""
     import re

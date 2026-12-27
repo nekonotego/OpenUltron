@@ -17,7 +17,7 @@ def check(name: str, ok: bool, info: object = "") -> None:
         FAILED.append(name)
 
 
-def ask(url: str, body: dict | None = None, timeout: int = 180) -> str:
+def ask(url: str, body: dict | None = None, timeout: int = 300) -> str:
     data = None if body is None else json.dumps(body).encode()
     head = {"Content-Type": "application/json"}
     with urllib.request.urlopen(

@@ -34,7 +34,7 @@ From then on, double-click **`Start Ultron.cmd`**. Try *"Ultron, what's the weat
 
 ## Choose its AI
 
-Setup installs a small free model on your PC (Ollama), so Ultron works at once, but it isn't very smart. Change it in the guide or under **Settings → AI**:
+Setup installs a small free model on your PC (Ollama), so Ultron works at once, but it isn't very smart, and without a graphics card its first answer can take a minute or more. Change it in the guide or under **Settings → AI**:
 
 | Way in | What you need | Cost |
 |---|---|---|
