@@ -1183,7 +1183,13 @@ def drag(a: _El, b: _El) -> None:
             )
             _user32.mouse_event(0x0001, 0, 0, 0, 0)
             time.sleep(0.02)
-        time.sleep(0.1)
+        # A web page takes the drop only once it has noticed the item over the target,
+        # and on a slow PC the drag itself starts late: stay, stirring a little.
+        for i in range(6):
+            time.sleep(0.08)
+            _user32.SetCursorPos(b.x + i % 2, b.y)
+            _user32.mouse_event(0x0001, 0, 0, 0, 0)
+        time.sleep(0.08)
     finally:
         _user32.mouse_event(0x0004, 0, 0, 0, 0)
 

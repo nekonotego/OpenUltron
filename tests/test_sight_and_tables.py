@@ -78,6 +78,9 @@ def window(desktop, monkeypatch):  # noqa: F811
     monkeypatch.setattr(d.time, "sleep", lambda s: None)
     size = lambda bbox=None: Image.new("RGB", (3200, 1000))  # noqa: E731
     monkeypatch.setattr(ImageGrab, "grab", size)
+    from ultron.server import assistant_tools
+
+    monkeypatch.setattr(assistant_tools, "_print_window", lambda h, n: (None, ""))
     monkeypatch.setattr(d._user32, "GetSystemMetrics", lambda i: 5000, raising=False)
     box = NS(left=100, top=100, right=3300, bottom=1100)
     return d, NS(NativeWindowHandle=1, Name="Sheet", BoundingRectangle=box)
