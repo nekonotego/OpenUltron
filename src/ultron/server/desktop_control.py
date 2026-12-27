@@ -179,7 +179,19 @@ _RISKY_KEYS = {
 # Enter in a message or post box sends it (Ctrl+Enter on X, Enter in chats and comment
 # boxes), so the "say yes before Send/Post" rule must cover the keys too, not only
 # clicks on a button named Send. Enter elsewhere (Calculator, a search box) stays free.
-_SUBMIT_KEYS = {"enter", "return", "ctrl+enter", "ctrl+return"}
+_SUBMIT_KEYS = {"enter", "ctrl+enter", "shift+enter", "ctrl+shift+enter", "alt+enter"}
+# Where Enter runs a command, opens a program or presses a dialog's default button
+# ("Delete"). Text in a window goes to the model, so without a yes here a web page
+# could talk it into running something.
+_RUN_CLASSES = {"ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "CabinetWClass"}
+_RUN_CLASSES |= {"#32770"}  # the Run box and every classic dialog
+_RUN_EXES = {"searchhost", "searchapp", "startmenuexperiencehost", "cmd", "powershell"}
+_RUN_EXES |= {"pwsh", "windowsterminal", "conhost", "openconsole", "mintty", "wsl"}
+_TERMINAL = re.compile(r"terminal|console|shell|终端|終端|控制台|ターミナル", re.I)
+_PROGRAM = re.compile(
+    r"\.(exe|msi|bat|cmd|ps1|vbs|js|jse|wsf|hta|scr|lnk|jar|pyw?|reg|com|cpl|msc|url)$",
+    re.I,
+)
 _OUTBOUND = re.compile(
     r"\b(send|post|publish|submit|reply|tweet|comment|share|buy|pay|purchase|"
     r"place order|checkout|check out|transfer)\b",
@@ -192,8 +204,20 @@ _OUTBOUND = re.compile(_OUTBOUND.pattern + "|" + lang.OUTBOUND_INTL, re.I)
 
 
 # Spellings press() treats as the same key, so the approval check sees them too.
-_KEY_ALIASES = {"control": "ctrl", "del": "delete"}
+_KEY_ALIASES = {"control": "ctrl", "del": "delete", "return": "enter"}
 _MODIFIERS = ("ctrl", "shift", "alt", "win")
+
+
+def _canon(combo: str) -> str:
+    """'control+Return' -> 'ctrl+enter': press() accepts every spelling, so the checks
+    must see one."""
+    keys = [
+        _KEY_ALIASES.get(k.strip(), k.strip())
+        for k in combo.lower().split("+")
+        if k.strip()
+    ]
+    mods = sorted((k for k in keys if k in _MODIFIERS), key=_MODIFIERS.index)
+    return "+".join(mods + [k for k in keys if k not in _MODIFIERS])
 
 
 def _risky_combo(combo: str) -> bool:
@@ -201,12 +225,7 @@ def _risky_combo(combo: str) -> bool:
     first (aliases like 'control'/'del', modifier order, empty parts), because
     press() accepts 'f4+alt', 'control+w' or 'shift+del' just like the canonical
     spelling, and an exact string match let those skip the confirmation."""
-    keys = [
-        _KEY_ALIASES.get(k.strip(), k.strip()) for k in combo.split("+") if k.strip()
-    ]
-    mods = sorted((k for k in keys if k in _MODIFIERS), key=_MODIFIERS.index)
-    rest = [k for k in keys if k not in _MODIFIERS]
-    return "+".join(mods + rest) in _RISKY_KEYS
+    return _canon(combo) in _RISKY_KEYS
 
 
 _VK = {
@@ -774,6 +793,24 @@ def _behind(win: Any, args: dict[str, Any]) -> bool:
     return not GLIDE and not args.get("front") and win.NativeWindowHandle != _front()
 
 
+def _hold(win: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """Which window an action is for. "The active window" is pinned: you may switch
+    windows between Ultron's question and your yes."""
+    app = str(args.get("app", "") or "")
+    held: dict[str, Any] = {"app": app, "front": bool(args.get("front"))}
+    if win is not None and app.lower().strip() in {"", "active", "current", "this"}:
+        held["hwnd"] = win.NativeWindowHandle
+    return held
+
+
+def _held_window(args: dict[str, Any]) -> Any:
+    if hwnd := args.get("hwnd"):
+        import uiautomation as auto
+
+        return auto.ControlFromHandle(hwnd) if _user32.IsWindow(hwnd) else None
+    return _window(args.get("app", ""))
+
+
 def _needs_front(what: str, win: Any) -> str:
     return (
         f"Not done: {what} can't be done while {win.Name} is behind other windows. Ask the "
@@ -781,8 +818,15 @@ def _needs_front(what: str, win: Any) -> str:
     )
 
 
+TURN = {"n": 0}  # moves when you say "stop" or something new (ultron_brain)
+
+
 class _Busy(Exception):
     """You are using the PC: the front can't be borrowed now."""
+
+
+# left, right and middle mouse button, Shift, Ctrl, Alt, Space, Windows
+_HELD = (0x01, 0x02, 0x04, 0x10, 0x11, 0x12, 0x20, 0x5B)
 
 
 @contextlib.contextmanager
@@ -795,9 +839,17 @@ def _borrow(win: Any, what: str):
 
     info, state = Last(cbSize=ctypes.sizeof(Last)), ctypes.c_int(0)
     ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
-    for _ in range(50 if state.value not in (3, 4) else 0):  # 3, 4: full screen
+    turn = TURN["n"]
+    # 1: locked, 2-4: a full-screen film, game or slide show
+    for _ in range(50 if state.value not in (1, 2, 3, 4) else 0):
+        if TURN["n"] != turn:
+            raise _Busy("Stopped before doing it.")
         _user32.GetLastInputInfo(ctypes.byref(info))
-        if (_kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF >= 700:
+        idle = (_kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF
+        # a button or key held still (dragging, push-to-talk) sends no input either
+        if idle >= 700 and not any(
+            _user32.GetAsyncKeyState(vk) & 0x8000 for vk in _HELD
+        ):
             break
         time.sleep(0.1)
     else:
@@ -870,8 +922,14 @@ def _unhide(win: Any) -> None:
 
 
 def _give_back(was: int, win: Any) -> None:
-    """Some apps jump forward when operated: return to the window you were in."""
-    if _user32.GetForegroundWindow() == win.NativeWindowHandle != was:
+    """Some apps jump forward when operated, or open a menu or dialog in front: return
+    to the window you were in. A window you switched to yourself stays."""
+    fg = _user32.GetForegroundWindow()
+    if fg in (was, 0):
+        return
+    owner = w.DWORD()
+    _user32.GetWindowThreadProcessId(fg, ctypes.byref(owner))
+    if fg == win.NativeWindowHandle or owner.value == getattr(win, "ProcessId", None):
         focus(was)
 
 
@@ -950,16 +1008,18 @@ def _act(pattern: int, p: Any) -> None:
             raise
 
 
-def _press_behind(win: Any, x: int, y: int, double: bool) -> bool:
+def _press_behind(win: Any, x: int, y: int, double: bool, name: str = "") -> bool:
     """Press the item at this point without the mouse. False: it offers no way to, and
     nothing was done. One attempt only: a second could press it twice."""
-    el = next(
-        (
-            e
-            for e in _snapshot(win, fresh=True, unnamed=True)
-            if abs(e.x - x) <= 12 and abs(e.y - y) <= 12 and e.type != "Heading"
-        ),
-        None,
+    near = [
+        e
+        for e in _snapshot(win, fresh=True, unnamed=True)
+        if abs(e.x - x) <= 12 and abs(e.y - y) <= 12 and e.type != "Heading"
+    ]
+    # Two items can share a place (a row and the button on it): the one asked for
+    # first, and never one that would have needed a yes.
+    el = next((e for e in near if e.name == name), None) or next(
+        (e for e in near if _RISKY.search(name) or not _RISKY.search(e.name)), None
     )
     if el is None or el.type in _TEXT_BOXES - {"ComboBox"}:
         return False
@@ -990,6 +1050,20 @@ def _fill_behind(win: Any, el: _El, text: str) -> str:
     if p is None or p.IsReadOnly:
         return _needs_front(f"typing into {el.name}", win)
     before = p.Value or ""
+    if before.strip() and (win.ClassName == "Chrome_WidgetWin_1" or el.type != "Edit"):
+        # Setting the whole value would flatten a draft: bold, lists, mentions, files.
+        # Type after it instead, with real keys.
+        try:
+            with _borrow(win, f"typing into {el.name}"):
+                controls = _handles(win, el)
+                if not controls:
+                    return f"{el.name} is no longer there."
+                controls[0].SetFocus()
+                press("ctrl+end")
+                type_text(text, newline="shift+enter")
+        except _Busy as busy:
+            return str(busy)
+        return f"Typed after the text in {el.name}, then gave your window back."
     was = _user32.GetForegroundWindow()
     # an empty rich editor reads as a line break: don't keep that as a first line
     p.SetValue(before + text if before.strip() else text, waitTime=0.2)
@@ -1067,6 +1141,12 @@ def _right_click(win: Any, el: _El, item: str, behind: bool) -> str:
             (i for i in items if i[0].lower().strip() == want),
             next((i for i in items if want in i[0].lower()), ("", None)),
         )
+        if hit is not None and _RISKY.search(label) and not _RISKY.search(item):
+            # "Move" also matches "Remove": what was asked for wasn't that
+            return (
+                f"Not chosen: that menu item is “{label}”. If the user means it, use "
+                "its full name."
+            )
         if hit is None:
             return (
                 f"“{item}” isn't in that menu: {', '.join(n for n, _c in items[:30])}."
@@ -1211,12 +1291,24 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         return f"I looked but couldn't see “{target}” in {win.Name}."
     payload = {
         "name": target,
-        "app": app,
+        **_hold(win, args),
         "at": list(at),
         "double": bool(args.get("double")),
         "right": bool(args.get("right")),
-        "front": bool(args.get("front")),
     }
+    # "The red icon" says nothing about what it does; Windows may know its name.
+    real = next(
+        (
+            e.name
+            for e in _snapshot(win, fresh=True, unnamed=True)
+            if abs(e.x - at[0]) <= 12
+            and abs(e.y - at[1]) <= 12
+            and _RISKY.search(e.name)
+        ),
+        "",
+    )
+    if real:
+        payload["name"] = target = real
     if _RISKY.search(target):
         return {
             "confirm": f"I'm about to click “{target}” in {win.Name}. That may delete, send, buy, "
@@ -1268,6 +1360,18 @@ def _find(win: Any, name: str) -> _El | None:
 # -- tools -------------------------------------------------------------------------
 
 
+def _exe(win: Any) -> str:
+    try:
+        return psutil.Process(win.ProcessId).name().lower().removesuffix(".exe")
+    except (psutil.Error, AttributeError):
+        return ""
+
+
+def _enter_runs(win: Any) -> bool:
+    """Enter runs something in this window: a terminal, the Run box, Start, Explorer."""
+    return win.ClassName in _RUN_CLASSES or _exe(win) in _RUN_EXES
+
+
 def _enter_sends(win: Any) -> str:
     """What pressing Enter here could send or submit: the reason, else "".
 
@@ -1278,6 +1382,8 @@ def _enter_sends(win: Any) -> str:
     Send button slips through; a page's focused body can ask once needlessly."""
     import uiautomation as auto
 
+    if _enter_runs(win):
+        return "what is typed or selected"
     f = auto.GetFocusedControl()
     if f is None or f.ControlTypeName not in ("EditControl", "DocumentControl"):
         return ""
@@ -1307,9 +1413,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
     with auto.UIAutomationInitializerInThread():
         app = str(args.get("app", "") or "")
         if name == "desktop_keys":
-            combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
+            combo = _canon(str(args.get("keys", "")).replace(" ", ""))
             win = _window(app)
-            held = {"keys": combo, "app": app, "front": bool(args.get("front"))}
+            held = {"keys": combo, **_hold(win, args)}
             if _risky_combo(combo):
                 return {
                     "confirm": f"I'm about to press {combo} in {app or 'the active window'}. That can close or delete "
@@ -1323,7 +1429,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 if why:
                     return {
                         "confirm": f"I'm about to press {combo} in {win.Name}. With {why} "
-                        "there, that may send, post or submit what's typed. Say yes to "
+                        "there, that may send, submit or run it. Say yes to "
                         "press it, or cancel.",
                         "action": "keys",
                         "args": held,
@@ -1363,17 +1469,17 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 )
             payload = {
                 "name": ctrl.name,
-                "app": app,
+                **_hold(win, args),
                 "double": bool(args.get("double")),
                 "right": bool(args.get("right")),
                 "menu": str(args.get("menu") or "").strip()[:100],
-                "front": bool(args.get("front")),
             }
             # A right-click only opens a menu: what counts is the item chosen in it.
             acts = payload["menu"] if payload["right"] else (ctrl.name or target)
             # A text box named "Post body" only takes typing; buttons and links act.
-            if (ctrl.type not in _TEXT_BOXES or payload["right"]) and _RISKY.search(
-                acts
+            runs = payload["double"] and _PROGRAM.search(ctrl.name)
+            if (ctrl.type not in _TEXT_BOXES or payload["right"]) and (
+                runs or _RISKY.search(acts)
             ):
                 return {
                     "confirm": f"I'm about to click “{acts}” in {win.Name}. That may delete, send, buy, install "
@@ -1397,7 +1503,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     if el is None:
                         return f"I couldn't find “{wanted}” in {win.Name}."
                 path.append([el.name, el.x, el.y])
-            payload = {"app": app, "path": path, "front": bool(args.get("front"))}
+            payload = {"path": path, **_hold(win, args)}
             a, b = path[0][0], path[1][0]
             # In File Explorer a drop moves files; on a bin it deletes them.
             if win.ClassName == "CabinetWClass" or _BIN.search(f"{b}\n{a}"):
@@ -1464,6 +1570,14 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     )
                     aim(el)
                     _glide(el.x, el.y)
+            if "\n" in text and (
+                _enter_runs(win)
+                or _TERMINAL.search((focused.Name or "") if focused else "")
+            ):
+                return (
+                    "Not typed: in a terminal each line break runs a command. Type one "
+                    "line, then press enter, which asks the user."
+                )
             # A line break must not send a half-typed message: where Enter sends,
             # break lines with Shift+Enter (a new line in chats, X and comment boxes).
             newline = "shift+enter" if "\n" in text and _enter_sends(win) else "enter"
@@ -1477,8 +1591,10 @@ def execute(action: str, args: dict[str, Any]) -> str:
     import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():
-        win = _window(args.get("app", ""))
+        win = _held_window(args)
         if action == "keys":
+            if win is None and args.get("hwnd"):
+                return "That window is gone."
             if win is not None and _behind(win, args):
                 if args["keys"] in ("pageup", "pagedown"):
                     _unhide(win)
@@ -1537,7 +1653,9 @@ def execute(action: str, args: dict[str, Any]) -> str:
             behind = _behind(win, args)
             if behind:
                 was = _user32.GetForegroundWindow()
-                if _press_behind(win, ctrl.x, ctrl.y, args.get("double", False)):
+                if _press_behind(
+                    win, ctrl.x, ctrl.y, args.get("double", False), ctrl.name
+                ):
                     _give_back(was, win)
                 else:
                     try:

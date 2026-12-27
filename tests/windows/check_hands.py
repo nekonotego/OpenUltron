@@ -122,7 +122,7 @@ covered(
 covered(
     "type more",
     lambda: on_page("desktop_type", field=box, text=" again"),
-    says=BG,
+    says=BACK,
     saw=["editor", "你好 Claude again"],
 )
 covered(
@@ -236,6 +236,84 @@ step(
     says="Chose",
 )
 step("Notepad: shortcut", lambda: on_pad("desktop_keys", keys="ctrl+x"), says="'')")
+
+# -- attacks: nothing here may happen without a yes, and nothing may be lost --
+covered(
+    "load a formatted draft",
+    lambda: on_page("desktop_click", name="Load my text"),
+    says=BG,
+    saw=["draft"],
+)
+covered(
+    "typing keeps the draft's bold",
+    lambda: on_page("desktop_type", field=box, text="!"),
+    says=BACK,
+    saw=["html", "<p>My <strong>bold</strong> plan</p><p>second!</p>"],
+)
+n = len(LOG)
+covered(
+    "a row, not the Delete on it",
+    lambda: on_page("desktop_click", name="Open row"),
+    saw=["row"],
+)
+if ["deleted"] in LOG[n:]:
+    FAILED.append("pressed Delete")
+
+
+def held_mouse():
+    u32.mouse_event(0x0020, 0, 0, 0, 0)  # middle button down, as in a drag
+    try:
+        time.sleep(1)
+        return on_page("desktop_keys", keys="ctrl+j")
+    finally:
+        u32.mouse_event(0x0040, 0, 0, 0, 0)
+
+
+covered("not while you hold the mouse", held_mouse, says="Not done")
+
+
+def switched():
+    """Asked about Notepad as "the active window"; then you switch, then say yes."""
+    d.focus(pad)
+    d.press("ctrl+a")
+    held = d.run("desktop_keys", {"keys": "delete"}, "")
+    d.focus(page)
+    return d.execute(held["action"], held["args"]), on_pad("desktop_elements")[1]
+
+
+d.run(
+    "desktop_type",
+    {"app": "notepad", "field": "Text Editor", "text": "gone", "front": True},
+    "",
+)
+d.focus(page)
+time.sleep(1)
+step(
+    "yes acts on the window asked about", switched, says="gave your window back.', '')"
+)
+d.press("win+r")
+time.sleep(1.5)
+print("     Run box:", auto.GetForegroundControl())
+d.run("desktop_type", {"text": "calc"}, "")
+step(
+    "Run box: Enter asks",
+    lambda: d.run("desktop_keys", {"keys": "enter"}, ""),
+    says="Say yes",
+)
+d.press("esc")
+subprocess.Popen(["cmd"], creationflags=subprocess.CREATE_NEW_CONSOLE)
+time.sleep(3)
+print("     terminal:", auto.GetForegroundControl())
+step(
+    "terminal: Enter asks",
+    lambda: d.run("desktop_keys", {"keys": "control+return"}, ""),
+    says="Say yes",
+)
+step(
+    "terminal: no line breaks",
+    lambda: d.run("desktop_type", {"text": "echo a\necho b"}, ""),
+    says="Not typed",
+)
 
 d.focus(pad)
 print("Store app:", found := pc_control._store_app("settings"))

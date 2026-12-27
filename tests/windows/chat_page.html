@@ -6,7 +6,8 @@ nav a{display:block;padding:8px}main{flex:1;padding:10px;overflow:auto}#ed{borde
 <main><h2 id="where">Home</h2>
 <div id="ed" role="textbox" aria-label="Write your prompt" contenteditable="true"></div>
 <div id="tip"></div>
-<input id="inp" aria-label="Plain field"><button id="send">Send message</button><button id="other">New chat</button>
+<input id="inp" aria-label="Plain field"><button id="send">Send message</button><button id="other">New chat</button><button id="draft">Load my text</button>
+<div role="button" aria-label="Open row" id="row" style="position:relative;width:120px;height:26px;background:#eee"><button aria-label="Delete" id="del" style="position:absolute;left:50px;top:3px;width:20px;height:20px"></button></div>
 <div id="cards"><div class="card" role="button" draggable="true" id="c1">Card one</div><div class="card" role="button" draggable="true" id="c2">Card two</div></div>
 <div class="card" role="button" id="slide" style="touch-action:none">Slider knob</div>
 <div id="menu" role="menu"><div role="menuitem" tabindex="0" id="ren">Rename</div><div role="menuitem" tabindex="0">Archive</div></div></main>
@@ -18,11 +19,12 @@ $('inp').oninput=()=>log('plain',$('inp').value);
 $('send').onclick=()=>log('send',window.ed?ed.getText():$('ed').innerText); $('other').onclick=()=>log('newchat');
 document.addEventListener('keydown',e=>log('key',(e.ctrlKey?'ctrl+':'')+(e.shiftKey?'shift+':'')+e.key,document.activeElement.id||document.activeElement.className));
 $('other').oncontextmenu=e=>{e.preventDefault();$('menu').style.display='block';log('contextmenu','New chat')};
+$('row').onclick=()=>log('row');$('del').onclick=e=>{e.stopPropagation();log('deleted')};
 $('ren').onclick=()=>{log('rename');$('menu').style.display='none'};
 $('c1').ondragstart=()=>log('dragstart');$('c2').ondragover=e=>e.preventDefault();$('c2').ondrop=()=>log('drop','c1->c2');
 let on=0;$('slide').onpointerdown=e=>{on=1;$('slide').setPointerCapture(e.pointerId);log('grab')};$('slide').onpointerup=e=>{if(on)log('released',Math.round(e.clientX),Math.round(e.clientY));on=0};
 document.querySelector('main').addEventListener('scroll',e=>log('scrolled',e.target.scrollTop));$('nav').addEventListener('scroll',e=>log('nav scrolled',e.target.scrollTop));
 document.addEventListener('visibilitychange',()=>log('visible',document.visibilityState));
 try{const {Editor}=await import('https://esm.sh/@tiptap/core@2.11.5');const S=(await import('https://esm.sh/@tiptap/starter-kit@2.11.5')).default;
-$('ed').remove();window.ed=new Editor({element:$('tip'),extensions:[S],editorProps:{attributes:{role:'textbox','aria-label':'Write your prompt'}},onUpdate:({editor})=>log('editor',editor.getText())});log('ready','tiptap')}catch(e){log('ready','plain '+e)}
+$('ed').remove();window.ed=new Editor({element:$('tip'),extensions:[S],editorProps:{attributes:{role:'textbox','aria-label':'Write your prompt'}},onUpdate:({editor})=>{log('editor',editor.getText());log('html',editor.getHTML())}});$('draft').onclick=()=>{ed.commands.setContent('<p>My <strong>bold</strong> plan</p><p>second</p>');log('draft')};log('ready','tiptap')}catch(e){log('ready','plain '+e)}
 </script>

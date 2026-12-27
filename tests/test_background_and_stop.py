@@ -36,6 +36,7 @@ def behind(desktop, monkeypatch):  # noqa: F811
     win = NS(Name="ChatGPT", ClassName="x", NativeWindowHandle=7)
     d.log, d.item, d.patterns = [], None, {}
     monkeypatch.setattr(d, "_window", lambda app: win)
+    monkeypatch.setattr(d, "_held_window", lambda args: win)
     monkeypatch.setattr(d._user32, "IsIconic", lambda h: 0, raising=False)
     monkeypatch.setattr(d._user32, "GetForegroundWindow", lambda: 1, raising=False)
     monkeypatch.setattr(d, "focus", lambda h: d.log.append(f"focus {h}") or True)
@@ -284,3 +285,84 @@ def test_an_approved_step_that_could_not_run_says_so(monkeypatch):
     monkeypatch.setattr(pc_control, "execute", lambda a, k: "Not done: x. Ask the user")
     draft = {"kind": "pc", "action": "x", "args": {}, "say": "?"}
     assert "还没做" in b._approved("t", draft, "好的")
+
+
+# -- holes found by attacking it ----------------------------------------------------
+
+
+@pytest.mark.parametrize("keys", ["Control+Return", "return", "shift+enter"])
+def test_every_spelling_of_enter_asks(behind, keys):
+    """ "control+return" was pressed without asking: only "ctrl+enter" was checked."""
+    assert "confirm" in behind.run("desktop_keys", {"keys": keys}, "")
+
+
+@pytest.mark.parametrize(
+    "cls",
+    ["ConsoleWindowClass", "#32770", "CabinetWClass", "CASCADIA_HOSTING_WINDOW_CLASS"],
+)
+def test_enter_that_runs_something_asks(behind, monkeypatch, cls):
+    """A page could talk the model into Win+R, a command and Enter, with no yes."""
+    d = behind
+    monkeypatch.setattr(d, "_front", lambda: 7)  # it is the window in front
+    d._window("").ClassName = cls
+    d._window("").ProcessId = 0
+    assert "confirm" in d.run("desktop_keys", {"keys": "enter"}, "")
+    out = d.run("desktop_type", {"text": "dir\ndel x"}, "")
+    assert out.startswith("Not typed") and d.typed == []  # a line break is an Enter
+
+
+def test_opening_a_program_file_asks(behind):
+    d = behind
+    d.item = d._El("setup.exe", "ListItem", 50, 50, False)
+    d.patterns = {d._INVOKE: Pattern(d.log, "")}
+    click = {"name": "setup.exe", "double": True}
+    assert "confirm" in d.run("desktop_click", click, "") and d.log == []
+
+
+def test_an_item_that_needed_a_yes_is_never_pressed_instead(behind, monkeypatch):
+    """A row and its Delete button share a centre: asked for the row, it could press
+    whichever came first."""
+    d = behind
+    row = d._El("Report", "ListItem", 50, 50, False)
+    bin_ = d._El("Delete", "Button", 52, 50, False)
+    monkeypatch.setattr(d, "_snapshot", lambda *a, **k: [bin_, row])
+    pressed = []
+    monkeypatch.setattr(d, "_handles", lambda w, el: pressed.append(el.name) or [])
+    d._press_behind(None, 50, 50, False, "Report")
+    d._press_behind(None, 52, 50, False, "something seen")
+    assert "Delete" not in pressed
+
+
+def test_pointing_asks_by_the_real_name(behind, monkeypatch):
+    d = behind
+    d.item = d._El("Delete chat", "Button", 50, 50, False)
+    monkeypatch.setattr(d, "_locate", lambda *a: (50, 50))
+    held = d.run("desktop_point", {"target": "the red icon"}, "")
+    assert "Delete chat" in held["confirm"] and d.log == []
+
+
+def test_the_active_window_is_the_one_asked_about(desktop, monkeypatch):  # noqa: F811
+    """You may switch windows between the question and your yes."""
+    d = desktop
+    seen = NS(Name="A", NativeWindowHandle=7, ClassName="x")
+    monkeypatch.setattr(d, "_window", lambda app: seen)
+    held = d.run("desktop_keys", {"keys": "alt+f4"}, "")["args"]
+    monkeypatch.setattr(d, "_window", lambda app: NS(NativeWindowHandle=9))
+    monkeypatch.setattr(d._user32, "IsWindow", lambda h: h == 7, raising=False)
+    monkeypatch.setattr(d.auto, "ControlFromHandle", lambda h: h, raising=False)
+    assert d._held_window(held) == 7
+    monkeypatch.setattr(d._user32, "IsWindow", lambda h: False, raising=False)
+    assert d.execute("keys", held) == "That window is gone."
+
+
+def test_stop_reaches_a_step_waiting_for_your_hands(desktop, monkeypatch):  # noqa: F811
+    d = desktop
+    shell = NS(SHQueryUserNotificationState=lambda p: 0)
+    monkeypatch.setattr(d.ctypes.windll, "shell32", shell, raising=False)
+    monkeypatch.setattr(d._user32, "GetLastInputInfo", lambda p: 1, raising=False)
+    monkeypatch.setattr(d._kernel32, "GetTickCount", lambda: 0, raising=False)
+    monkeypatch.setattr(d.time, "sleep", lambda s: b.stop_acting())
+    monkeypatch.setattr(d, "focus", lambda h: pytest.fail("took the front after stop"))
+    win = NS(Name="A", NativeWindowHandle=7)
+    with pytest.raises(d._Busy, match="Stopped"), d._borrow(win, "x"):
+        pass

@@ -175,7 +175,7 @@ _STOP = _Either(
     lang.STOP_INTL,
 )
 _TURN = {"n": 0}
-_ACTING = threading.Lock()  # held while a click, key or page action runs
+_ACTING = threading.RLock()  # held while a click, key or page action runs
 
 
 def _take_turn() -> int:
@@ -183,6 +183,8 @@ def _take_turn() -> int:
 
     pilot_mode.stop()
     _TURN["n"] += 1
+    if hands := sys.modules.get("ultron.server.desktop_control"):
+        hands.TURN["n"] += 1  # one still waiting for your hands to rest gives up
     return _TURN["n"]
 
 
@@ -796,7 +798,9 @@ def _chat_stream(  # -> Generator[str, None, dict]
 
 def _run_tool(conv: str, name: str, args: dict[str, Any], said: str = "") -> str:
     """Run a tool; the result is redacted (secrets, OTPs, cards) before the cloud sees it, and logged."""
-    result = _run_tool_raw(conv, name, args, said)
+    acts = name.startswith(("desktop_", "browser_"))
+    with _ACTING if acts else contextlib.nullcontext():
+        result = _run_tool_raw(conv, name, args, said)
     result = redact(result)
     try:
         log_action(conv, name, args, result)
@@ -1011,7 +1015,8 @@ def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
             if mod is None:
                 return "That action is disabled."
             try:
-                result = mod.execute(draft["action"], draft["args"])
+                with _ACTING:  # never at the same time as the last task's step
+                    result = mod.execute(draft["action"], draft["args"])
             except Exception as exc:
                 logger.warning("PC action %s failed: %s", draft["action"], exc)
                 result = f"That didn't work: {exc}"
