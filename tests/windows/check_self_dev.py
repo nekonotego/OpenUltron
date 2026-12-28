@@ -59,7 +59,8 @@ def script(kind: str, turn: int, written: int):
             "Done.",
         ][turn]
     fixed = {"old_string": "MAX_W, LINES = (", "new_string": NEW, "replace_all": False}
-    test = "from ultron import caption as c\n\n\ndef test_w():\n    assert c.MAX_W == 400\n"
+    test = "from ultron import caption as c\n\n\ndef test_w():\n"
+    test += "    assert c.MAX_W == 400\n"
     return [
         read,
         ("Edit", {"file_path": str(work / TARGET), **fixed}),
