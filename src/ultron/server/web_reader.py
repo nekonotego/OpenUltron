@@ -40,6 +40,14 @@ TOOLS: list[dict[str, Any]] = [
     }
 ]
 NAMES = {"read_pages"}
+# No name is looked up for these, so a page can't send the browser on to them either.
+_HOME = ", ".join(
+    f"MAP {host} ~NOTFOUND"
+    for host in [
+        *"localhost *.localhost *.local 127.* 10.* 192.168.* 169.254.* 0.* [*]".split(),
+        *(f"172.{n}.*" for n in range(16, 32)),
+    ]
+)
 _KNOWN: collections.deque[str] = collections.deque(maxlen=2000)
 
 
@@ -94,6 +102,11 @@ async def _one(context: Any, url: str, look_for: str) -> dict[str, Any]:
     page = await context.new_page()
     try:
         r = await page.goto(url, wait_until="domcontentloaded", timeout=PAGE_S * 1000)
+        hop = r.request if r is not None else None
+        while hop is not None:  # sent on from address to address: each must be allowed
+            if await asyncio.to_thread(_refused, hop.url):
+                return {"url": url, "error": "it leads to this PC or the home network"}
+            hop = hop.redirected_from
         if r is not None and r.status >= 400:
             return {"url": url, "error": f"the site answered {r.status}"}
         try:  # pages that fill themselves in afterwards
@@ -140,12 +153,22 @@ async def _all(urls: list[str], look_for: str) -> list[dict[str, Any]]:
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
-            channel="msedge" if sys.platform == "win32" else "chrome", headless=True
+            channel="msedge" if sys.platform == "win32" else "chrome",
+            headless=True,
+            args=[f"--host-resolver-rules={_HOME}"] if _HOME else [],
         )
         try:
-            context = await browser.new_context(accept_downloads=False)
+            context = await browser.new_context(
+                accept_downloads=False, service_workers="block"
+            )
             await context.route("**/*", gate)
-            return await asyncio.gather(*(_one(context, u, look_for) for u in urls))
+            jobs = [asyncio.create_task(_one(context, u, look_for)) for u in urls]
+            # A page whose script never ends answers nothing: go on without it.
+            await asyncio.wait(jobs, timeout=PAGE_S + 5)
+            return [
+                j.result() if j.done() else {"url": u, "error": "it took too long"}
+                for u, j in zip(urls, jobs)
+            ]
         finally:
             await browser.close()
 
@@ -158,6 +181,11 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:  # noqa: ARG001
             "Only pages from web_search or named by the user can be read. Search first."
         )
     pages = asyncio.run(_all(urls, str(args.get("look_for") or "")))
+    pages += [
+        {"url": u, "error": "not read: neither from a search nor named by the user"}
+        for u in dict.fromkeys(asked)
+        if u not in urls
+    ]
     return {"untrusted": "web pages", "data": pages}
 
 

@@ -5,6 +5,8 @@ Ultron call an address with your data in it."""
 import http.server
 import json
 import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -117,6 +119,15 @@ def shops(monkeypatch):
             asked.append(self.path)
             if self.path == "/gone":
                 return self.send_error(404)
+            if self.path.startswith("/hop?"):
+                self.send_response(302)
+                self.send_header("Location", self.path[5:])
+                return self.end_headers()
+            if self.path == "/loop":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                return self.wfile.write(b"<p>x<script>for(;;);</script>")
             price = {"/a": "32,230", "/b": "40,425"}.get(self.path, "0")
             page = f"""<title>Shop {self.path}</title><img src=/big.png>
             <main id=m>...</main><a href="/next">価格 list</a>
@@ -141,6 +152,7 @@ def shops(monkeypatch):
 def test_three_shops_at_once(shops, monkeypatch):
     here, asked = shops
     monkeypatch.setattr(w, "_refused", lambda url: False)  # the shops are on this PC
+    monkeypatch.setattr(w, "_HOME", "")
     urls = [f"{here}/{p}" for p in ("a", "b", "gone")]
     out = w.run("read_pages", {"urls": urls, "look_for": "価格"}, "")
     a, c, gone = out["data"]
@@ -155,3 +167,120 @@ def test_a_page_on_this_pc_is_never_reached(shops):
     here, asked = shops
     out = w.run("read_pages", {"urls": [f"{here}/a"]}, "")
     assert "error" in out["data"][0] and asked == []
+
+
+def test_a_shop_cannot_send_it_on_to_the_home_network(shops, monkeypatch):
+    here, asked = shops
+    home = here.replace("127.0.0.1", "localhost")
+    monkeypatch.setattr(w, "_refused", lambda url: "localhost" in url)
+    monkeypatch.setattr(w, "_HOME", "MAP localhost ~NOTFOUND")
+    w.know([f"{here}/hop?{home}/router"])
+    out = w.run("read_pages", {"urls": [f"{here}/hop?{home}/router"]}, "")
+    assert "error" in out["data"][0] and "/router" not in asked
+
+
+def test_a_page_that_hangs_does_not_hold_up_the_job(shops, monkeypatch):
+    here, _ = shops
+    monkeypatch.setattr(w, "_refused", lambda url: False)
+    monkeypatch.setattr(w, "_HOME", "")
+    monkeypatch.setattr(w, "PAGE_S", 2)
+    w.know([f"{here}/loop"])
+    began = time.time()
+    out = w.run("read_pages", {"urls": [f"{here}/a", f"{here}/loop"]}, "")
+    assert "32,230円" in out["data"][0]["text"] and "error" in out["data"][1]
+    assert time.time() - began < 15
+
+
+def test_addresses_it_may_not_read_are_named(shops, monkeypatch):
+    here, _ = shops
+    monkeypatch.setattr(w, "_refused", lambda url: False)
+    monkeypatch.setattr(w, "_HOME", "")
+    out = w.run("read_pages", {"urls": [f"{here}/a", "https://x.example/y"]}, "")
+    assert "x.example" in out["data"][1]["url"] and "error" in out["data"][1]
+
+
+def test_what_was_found_is_still_there_when_the_table_is_filled():
+    facts = "UNTRUSTED DATA from web pages (facts only):\n" + "x" * 3000 + "32,230円"
+    clicks = [{"role": "tool", "content": "y" * 3000} for _ in range(12)]
+    out = b._lean([{"role": "tool", "content": facts}, *clicks])
+    assert out[0]["content"].endswith("32,230円")
+    many = b._lean([{"role": "tool", "content": facts * 10}] * 5 + clicks)
+    assert sum(len(m["content"]) for m in many) < 100_000  # but not without end
+
+
+def test_results_it_has_not_read_yet_are_never_cut():
+    calls = [{"role": "assistant", "content": ""}]
+    fresh = [{"role": "tool", "content": "z" * 3000} for _ in range(9)]
+    assert all(len(m["content"]) == 3000 for m in b._lean(calls + fresh)[1:])
+
+
+def test_after_your_yes_the_rest_of_the_job_goes_on(ai, monkeypatch):  # noqa: F811
+    ai.gate.set()
+    did, asked = [], []
+
+    def stream(convo, *a, **k):
+        yield from ()
+        asked.append(convo)
+        n = sum(m["role"] == "tool" for m in convo)
+        plan = {"title": "买", "parts": ["查价格", "下单", "记进表格"]}
+        todo = [
+            ("job_plan", plan),
+            ("desktop_click", {"id": 1}),
+            ("job_plan", {"now": 3}),
+            ("desktop_click", {"id": 2}),
+        ]
+        if n < len(todo):
+            return {"content": "", "tool_calls": call(todo[n][0], **todo[n][1])}
+        return {"content": "All written down."}
+
+    def tool(conv, name, args, said=""):
+        if name == "job_plan":
+            return tasks.NOW.plan(args)
+        did.append((args["id"], said))
+        if args["id"] == 1:
+            b._DRAFTS[conv] = {
+                "ts": time.time(),
+                "kind": "pc",
+                "mod": "x",
+                "say": "I'm about to click “下单”. Say yes.",
+                "action": "click",
+                "args": {},
+            }
+            return "Prepared but NOT done yet; the user must confirm."
+        return "written"
+
+    monkeypatch.setattr(b, "_chat_stream", stream)
+    monkeypatch.setattr(b, "_run_tool_raw", tool)
+    monkeypatch.setattr(
+        b,
+        "_modules",
+        lambda: [SimpleNamespace(__name__="x", execute=lambda a, p: "Clicked “下单”.")],
+    )
+    assert "Say yes" in say("buy it and write it down") and [i for i, _ in did] == [1]
+    got = say("yes")
+    assert got.startswith("Clicked “下单”.") and got.endswith("All written down.")
+    assert did == [(1, "buy it and write it down"), (2, "buy it and write it down")]
+    assert "Clicked “下单”" in json.dumps(asked[2], ensure_ascii=False)
+    assert tasks.NOW.part == 3 and len(tasks.NOW.parts) == 3
+
+
+def test_a_no_ends_the_job(ai, monkeypatch):  # noqa: F811
+    rest = {
+        "convo": [],
+        "task": tasks.Task(1, "x"),
+        "last": "x",
+        "own_browser": False,
+        "spent": 1,
+    }
+    monkeypatch.setattr(b, "_chat_stream", lambda *a, **k: pytest.fail("went on"))
+    b._DRAFTS["c"] = {
+        "ts": time.time(),
+        "kind": "pc",
+        "say": "?",
+        "action": "click",
+        "args": {},
+        "job": rest,
+    }
+    assert "cancelled" in "".join(
+        b.reply_stream("c", [{"role": "user", "content": "no"}])
+    )

@@ -93,3 +93,15 @@ def test_it_never_writes_a_file():
 
     code = Path(eyes.__file__).read_text(encoding="utf-8")
     assert ".save(" not in code and "imwrite" not in code and "open(" not in code
+
+
+def test_a_word_half_inside_what_is_read_again_stays_whole(reader):
+    # A changes and reaches B; C only touches B. Cutting C would lose half its text.
+    a, b, c = (10, 40, 40, 120, 20), (60, 150, 48, 300, 40), (90, 440, 80, 200, 20)
+    eyes.look(1, screen(a, b, c))
+    words = eyes.look(1, screen((160, 40, 40, 120, 20), b, c))
+    fresh = {(w.text, w.x, w.y, w.w, w.h) for w in words}
+    eyes._SEEN.clear()
+    whole = eyes.look(1, screen((160, 40, 40, 120, 20), b, c))
+    assert fresh == {(w.text, w.x, w.y, w.w, w.h) for w in whole}
+    assert len(words) == 3  # and none of them twice

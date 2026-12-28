@@ -26,6 +26,7 @@ class Task:
         self.notes: list[str] = []  # what you added meanwhile
         self.hold = 0.0  # the hands wait until then
         self.title, self.parts, self.part = "", [], 0  # its plan, for longer jobs
+        self.spent = 0  # steps taken
         self.lock = threading.Lock()
 
     def step(self, name: str, args: dict[str, Any], result: str) -> None:

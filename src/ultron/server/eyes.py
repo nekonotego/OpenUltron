@@ -89,19 +89,37 @@ def _touch(word: Word, box: tuple[int, int, int, int]) -> bool:
     )
 
 
-def _whole(box: tuple[int, int, int, int], words: list[Word], size: Any) -> Any:
-    """The box, grown to hold every word it cuts."""
-    grown = box
-    for w in words:
-        if _touch(w, box):
-            grown = (
-                min(grown[0], w.x - 6),
-                min(grown[1], w.y - 6),
-                max(grown[2], w.x + w.w + 6),
-                max(grown[3], w.y + w.h + 6),
-            )
-    h, w_ = size
-    return max(0, grown[0]), max(0, grown[1]), min(w_, grown[2]), min(h, grown[3])
+def _whole(boxes: list[Any], words: list[Word], size: Any) -> list[Any]:
+    """The boxes, grown until they cut no word and no longer overlap: a word read by
+    half is wrong, one read in two boxes is there twice."""
+    h, w = size
+    todo, out = list(boxes), []
+    while todo:
+        box = todo.pop()
+        for k in words:
+            if _touch(k, box):
+                box = _join(box, (k.x - 6, k.y - 6, k.x + k.w + 6, k.y + k.h + 6))
+        box = max(0, box[0]), max(0, box[1]), min(w, box[2]), min(h, box[3])
+        near = [
+            b for b in out if _touch(Word("", *b[:2], b[2] - b[0], b[3] - b[1]), box)
+        ]
+        cut = [k for k in words if _touch(k, box) and _join(box, _box(k)) != box]
+        if near or cut:
+            for b in near:
+                out.remove(b)
+                box = _join(box, b)
+            todo.append(box)
+        else:
+            out.append(box)
+    return out
+
+
+def _box(k: Word) -> tuple[int, int, int, int]:
+    return k.x, k.y, k.x + k.w, k.y + k.h
+
+
+def _join(a: Any, b: Any) -> tuple[int, int, int, int]:
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
 
 
 def _in_rows(words: list[Word]) -> list[Word]:
@@ -127,7 +145,7 @@ def look(window: int, picture: Any) -> list[Word]:
         boxes = [(0, 0, w, h)]
         words: list[Word] = []
         if old and old[0].shape == img.shape:
-            part = [_whole(b, old[1], (h, w)) for b in _changed(old[0], img)]
+            part = _whole(_changed(old[0], img), old[1], (h, w))
             if sum((b[2] - b[0]) * (b[3] - b[1]) for b in part) < 0.6 * w * h:
                 boxes = part
                 words = [k for k in old[1] if not any(_touch(k, b) for b in part)]

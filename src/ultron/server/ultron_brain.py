@@ -1954,11 +1954,30 @@ def _aside(task: tasks.Task, conv: str, messages: list[dict[str, Any]], said: st
 JOB_S = 15 * 60  # the longest one request may keep the hands busy
 
 
+# What a long job was sent out to find; the rest are screens that have changed since.
+_FACTS = ("UNTRUSTED DATA from web pages", "UNTRUSTED DATA from web search")
+FACTS_MAX = 60_000  # characters of found facts sent with each step, newest first
+
+
 def _lean(convo: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """What the AI reads each step: the last results whole, older ones cut short. A long
-    job would otherwise send every page it ever saw again with each click."""
+    """What the AI reads each step. Old screens are cut short, or a long job would send
+    every page it ever saw again with each click. Facts it looked up stay: they are
+    needed when the table is filled, many clicks later."""
     results = [i for i, m in enumerate(convo) if m.get("role") == "tool"]
-    old = set(results[:-6])
+    asked = max(
+        (i for i, m in enumerate(convo) if m.get("role") == "assistant"),
+        default=len(convo),
+    )
+    whole = {i for i in results if i > asked} | set(
+        results[-6:]
+    )  # not read yet, or recent
+    room = FACTS_MAX
+    for i in reversed(results):
+        if convo[i]["content"].startswith(_FACTS):
+            room -= len(convo[i]["content"])
+            if room > 0:
+                whole.add(i)
+    old = set(results) - whole
     return [
         {**m, "content": m["content"][:500] + " ..."}
         if i in old and len(m["content"]) > 520
@@ -1999,6 +2018,12 @@ def _reply_events(conv: str, messages: list[dict[str, Any]]):
         done = _approved(conv, draft, last)
         if done is not None:
             yield done
+            job = draft.get("job")
+            if conv in _DRAFTS:  # it asks one more thing first
+                if job:
+                    _DRAFTS[conv]["job"] = job
+            elif job and not _NO.match(last):
+                yield from _go_on(conv, turn, task, job, done)
             return
 
     if _STOP.match(last):
@@ -2098,7 +2123,48 @@ def _reply_events(conv: str, messages: list[dict[str, Any]]):
             + (lang.reply_rule() if lang.fixed_reply() else ""),
         }
     )
-    nudged = shown = checked = False
+    # Picking the target on a page ("the first result") needs a moment of thought:
+    # with none, the model took #1 (the site logo) on Amazon 5/5; "low" on the first
+    # round only fixed that (4/5) without slowing the clicks that follow.
+    page_task = bool(live) and "page open in the user's" in live
+    yield from _work(conv, turn, task, convo, last, own_browser, page_task)
+
+
+def _go_on(conv: str, turn: int, task: tasks.Task, job: dict[str, Any], done: str):
+    """You said yes to one step of a longer job: the parts after it."""
+    was: tasks.Task = job["task"]
+    task.said, task.title, task.parts, task.part = (
+        was.said,
+        was.title,
+        was.parts,
+        was.part,
+    )
+    task.found, task.busy, task.spent = was.found, True, was.spent
+    job["convo"].append(
+        {
+            "role": "user",
+            "content": f"I said yes to that step. What it did: {done}\nGo on with the rest of "
+            "the same job. If nothing is left, say so in a few words.",
+        }
+    )
+    yield from _work(
+        conv, turn, task, job["convo"], job["last"], job["own_browser"], shown=True
+    )
+
+
+def _work(
+    conv: str,
+    turn: int,
+    task: tasks.Task,
+    convo: list[dict[str, Any]],
+    last: str,
+    own_browser: bool,
+    page_task: bool = False,
+    shown: bool = False,
+):
+    """Step after step until the AI answers without a tool. *shown*: something was
+    already said in this answer."""
+    nudged = checked = False
     rounds = 0
     # Repeat guard + checked "done" (from Open Skydive): PC actions whose result said
     # nothing changed. Doing one again is refused; a reply right after one is held
@@ -2106,14 +2172,10 @@ def _reply_events(conv: str, messages: list[dict[str, Any]]):
     no_change: set[str] = set()
     unverified = False
     stalled = 0  # clicks in a row that changed nothing: after 2, stop and say so
-    # Picking the target on a page ("the first result") needs a moment of thought:
-    # with none, the model took #1 (the site logo) on Amazon 5/5; "low" on the first
-    # round only fixed that (4/5) without slowing the clicks that follow.
-    page_task = bool(live) and "page open in the user's" in live
-    began, spent = time.time(), 0
+    began = time.time()
     # bounded tool rounds (the model often does one click per round)
-    while spent < task.rounds and time.time() - began < JOB_S:
-        spent += 1
+    while task.spent < task.rounds and time.time() - began < JOB_S:
+        task.spent += 1
         if turn != _TURN["n"]:
             return
         if more := task.news():
@@ -2283,6 +2345,13 @@ def _reply_events(conv: str, messages: list[dict[str, Any]]):
         if conv in _DRAFTS:
             # Read the draft back from code, not the model: what the user
             # approves is exactly what would be sent (no paraphrased recipient).
+            if task.parts:  # after a yes, the parts that are left
+                _DRAFTS[conv]["job"] = {
+                    "convo": convo,
+                    "task": task,
+                    "last": last,
+                    "own_browser": own_browser,
+                }
             yield (" " if shown else "") + _announce(_DRAFTS[conv])
             return
         if conv in _FINAL:

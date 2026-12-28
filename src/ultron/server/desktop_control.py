@@ -17,6 +17,7 @@ import contextlib
 import ctypes
 import ctypes.wintypes as w
 import functools
+import importlib.util
 import logging
 import math
 import re
@@ -1257,10 +1258,19 @@ def _picture(win: Any, behind: bool) -> tuple[Any, tuple[int, int, int, int]] | 
 _DRAWN = "Drawn"  # words Ultron read itself: a cell, a picture, a game's menu
 
 
+class _Blind(Exception):
+    """Ultron's own eyes don't work here; the text is for the AI to pass on."""
+
+
 def _drawn(win: Any) -> list[_El]:
     """What is written in the window but unknown to Windows, read on this PC."""
     from ultron.server import eyes
 
+    if importlib.util.find_spec("rapidocr") is None:  # updated without Setup
+        raise _Blind(
+            "The part that reads words in pictures isn't installed on this PC. Tell the "
+            "user: double-click Setup Ultron.cmd once, then start Ultron again."
+        )
     got = _picture(win, win.NativeWindowHandle != _front())
     if not got:
         return []
@@ -1277,9 +1287,9 @@ def _drawn(win: Any) -> list[_El]:
     out = []
     try:
         words = eyes.look(win.NativeWindowHandle, img)
-    except ImportError:  # an update without running Setup again
-        logger.warning("Ultron's eyes aren't installed: run Setup Ultron.cmd once")
-        return []
+    except Exception as exc:  # noqa: BLE001 - names from Windows must go on working
+        logger.warning("Ultron's eyes failed", exc_info=True)
+        raise _Blind("Reading the words in this window's picture failed.") from exc
     for k in words:
         cx, cy = x + k.x + k.w // 2, y + k.y + k.h // 2
         if not any(
@@ -1536,13 +1546,18 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             _unhide(win)
 
         if name == "desktop_elements":
-            shown = _elements(win)
+            shown, blind = _elements(win), ""
             # Little that Windows can name: a sheet, a drawing, a game. Read it.
             if args.get("look") or (len(shown) < 12 and not args.get("peek")):
-                shown += _drawn(win)[:150]
+                try:
+                    shown += _drawn(win)[:150]
+                except _Blind as exc:
+                    blind = str(exc)
             _SHOWN[win.NativeWindowHandle] = shown
             items = [f"#{i} {e.type} {e.name[:60]}" for i, e in enumerate(shown, 1)]
             page = {"window": win.Name, "elements": items}
+            if blind:
+                page["not_read"] = blind
             if texts := _texts(win):
                 page["text"] = texts
             return {"page": page}  # untrusted, like a web page
@@ -1559,7 +1574,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 if ctrl is None and target and _bring_into_view(win, target):
                     ctrl = _find(win, target)
                 if ctrl is None and target:
-                    ctrl = _find_drawn(win, target)
+                    try:
+                        ctrl = _find_drawn(win, target)
+                    except _Blind as exc:
+                        return f"I couldn't find “{target}” in {win.Name}. {exc}"
             if ctrl is None:
                 return (
                     f"I couldn't find “{target}” in {win.Name}. Try desktop_elements with "

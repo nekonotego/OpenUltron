@@ -178,6 +178,20 @@ def test_looking_on_its_own_never_opens_a_minimized_window(behind, monkeypatch):
     assert d.log == ["unhide"]
 
 
+def test_without_its_eyes_it_says_what_to_do(behind, monkeypatch):
+    """Updated but Setup not run again: names go on working, and you hear the reason."""
+    d = behind
+    d.item = d._El("New chat", "Button", 50, 50, False)
+    monkeypatch.setattr(d, "_unhide", lambda w: None)
+    monkeypatch.setattr(d, "_texts", lambda w: [])
+    monkeypatch.setattr(d.importlib.util, "find_spec", lambda name: None)
+    page = d.run("desktop_elements", {"app": "Edge"}, "")["page"]
+    assert "New chat" in page["elements"][0] and "Setup Ultron" in page["not_read"]
+    monkeypatch.setattr(d, "_find", lambda *a, **k: None)
+    monkeypatch.setattr(d, "_bring_into_view", lambda *a: False)
+    assert "Setup Ultron" in d.run("desktop_click", {"name": "下单"}, "")
+
+
 # -- stop, and new instructions while it works --------------------------------------
 
 
