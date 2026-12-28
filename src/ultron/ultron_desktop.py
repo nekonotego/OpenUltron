@@ -70,7 +70,7 @@ _DEFAULTS = {
     # your voice (voiceprint) and pass the "said to Ultron?" check.
     "always_talk": False,
     # Ultron's answer as text on the screen while its window isn't in view:
-    # center, bottom, top or off (ultron.caption)
+    # center, bottom, top, corner (top right) or off
     "caption": "center",
 }
 _HALLUCINATION = re.compile(
@@ -617,7 +617,7 @@ class Mouth:
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
         self.you, self.caption = "", []  # what you said, and the answer to it so far
         self.asked = 0.0
-        self.note, self.note_until = lang.note("starting"), time.time() + 180
+        self.note, self.note_until = lang.note("starting"), time.time() + 10
         self._sapi = None
         from ultron import ultron_voice
         from ultron.aec import EchoCanceller
@@ -1864,6 +1864,7 @@ class Widget:
         note = time.time() < mouth.note_until and not (stay and (you or said))
         if note:  # whether it can hear you: shown over its own window too
             you, said = "", mouth.note
+            place = "off" if place == "off" else "corner"  # out of your way
         elif not (you or said) or not stay or hud_in_view():
             place = "off"
         if place == "off":
@@ -1875,7 +1876,7 @@ class Widget:
         if frame == self.cap_last:
             return
         shown, self.cap_last = bool(self.cap_last), frame
-        img = caption.render(you, said, self.pill_k)
+        img = caption.render(you, said, self.pill_k * (0.75 if note else 1))
         self.cap_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.cap_label.configure(image=self.cap_img)
         if not shown:
@@ -1884,7 +1885,10 @@ class Widget:
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         (w, h), gap = img.size, round(70 * self.pill_k)
         y = {"top": gap, "bottom": sh - h - gap}.get(place, (sh - h) // 2)
-        self.cap.geometry(f"{w}x{h}+{(sw - w) // 2}+{y}")
+        x = (sw - w) // 2
+        if place == "corner":
+            x, y = sw - w - gap // 3, gap
+        self.cap.geometry(f"{w}x{h}+{x}+{y}")
 
     def _bar_frame(self) -> None:
         from PIL import ImageTk
@@ -2239,6 +2243,7 @@ class UltronApp:
                             ("center", "In the middle"),
                             ("bottom", "At the bottom"),
                             ("top", "At the top"),
+                            ("corner", "At the top right"),
                             ("off", "Off"),
                         )
                     ]

@@ -9,7 +9,6 @@ from ultron.activity_bar import _font
 from ultron.pilot_pill import KEY, SS, _mix
 
 MAX_W, LINES = 640, 4  # logical width of the text; lines of an answer shown at once
-PLACES = ("center", "bottom", "top", "off")
 
 
 def joined(sentences: list[str]) -> str:

@@ -160,6 +160,9 @@ app.mouth.speaking, app.mouth.last_spoke, app.mouth.asked = False, 0.0, 0.0
 app.mouth.note, app.mouth.note_until = "可以说话了。", time.time() + 1.5
 spin(0.6)
 check("can it hear you: also over its window", bool(w.cap.winfo_viewable()))
+cap = box(w.cap)
+corner = cap[0] > sw / 2 and sw - 60 < cap[2] <= sw and cap[3] < sh * 0.25
+check("in the top right corner, out of the way", corner, (cap, sw, sh))
 spin(1.5)
 check("that line goes by itself", not w.cap.winfo_viewable())
 
