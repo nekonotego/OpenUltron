@@ -23,7 +23,39 @@ def test_sentences_join_as_written():
 
 
 @pytest.mark.parametrize("said", ["", "好的。", "word " * 400, "很长" * 400])
-def test_it_never_grows_over_the_screen(said):
-    img = c.render("帮我查一下" * 40, said, 1.0)
-    assert img.width <= c.MAX_W + 60 and img.height <= 260
-    assert img.getpixel((0, 0)) == c.KEY  # the corner stays see-through
+@pytest.mark.parametrize("light", [False, True])
+def test_only_words_and_never_much_of_the_screen(said, light):
+    img = c.render("帮我查一下" * 40, said, 1.0, right=True, light=light)
+    assert img.width <= c.MAX_W + 40 and img.height <= 100
+    seen = [img.getpixel((x, y)) for x in range(img.width) for y in range(img.height)]
+    clear = sum(p == c.KEY for p in seen) / len(seen)
+    assert clear > 0.3  # no box: what is behind stays visible between the words
+    ink = max(seen, key=sum) if not light else min(seen, key=sum)
+    assert sum(ink) > 700 or light  # white on dark; on something bright, black
+    assert not light or sum(p != c.KEY and sum(p) < 200 for p in seen) > 20
+
+
+def test_the_answer_replaces_what_you_said():
+    asked, answered = c.render("你好", "", 1.0), c.render("你好", "在。", 1.0)
+    assert asked.tobytes() != answered.tobytes()
+    assert answered.tobytes() == c.render("别的", "在。", 1.0).tobytes()
+
+
+def test_the_buttons_are_where_they_are_drawn():
+    from ultron import orb_buttons as o
+
+    for scale in (1.0, 1.25, 2.0):
+        size = round(96 * scale)
+        on, off = (o.render(size, scale, x) for x in (True, False))
+        y = o.H * scale / 2
+        spots = {o.hit(x, y, size, scale): x for x in range(size)}
+        assert set(spots) == {"", "mic", "type"}
+        reds = [
+            x
+            for x in range(size)
+            for r, g, _ in [off.getpixel((x, round(y)))]
+            if r > 100 and g < 60
+        ]
+        assert reds and all(o.hit(x, y, size, scale) == "mic" for x in reds)
+        assert on.tobytes() != off.tobytes()
+        assert o.hit(size / 2, -20 * scale, size, scale) == ""  # the orb itself

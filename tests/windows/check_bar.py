@@ -15,7 +15,9 @@ from types import SimpleNamespace
 import uiautomation as auto
 from PIL import ImageGrab
 
+from ultron import orb_buttons
 from ultron import ultron_desktop as desk
+from ultron.server import desktop_control as hands
 
 u32 = ctypes.windll.user32
 FAILED = []
@@ -32,7 +34,7 @@ time.sleep(4)
 front = u32.GetForegroundWindow()
 
 app = SimpleNamespace(
-    s={"widget": True, "caption": "center"},
+    s={"widget": True, "caption": "center", "listening": True},
     state="idle",
     done=False,
     pilot="",
@@ -40,6 +42,9 @@ app = SimpleNamespace(
 )
 app.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
 app.toggle_widget = lambda: None
+TYPED: list[str] = []
+app.mute = lambda off: app.s.update(listening=not off)
+app.typed = TYPED.append
 app.mouth = SimpleNamespace(
     you="", caption=[], speaking=False, last_spoke=0.0, asked=0.0
 )
@@ -169,6 +174,52 @@ corner = cap[0] > sw / 2 and sw - 60 < cap[2] <= sw and cap[3] < sh * 0.25
 check("in the top right corner, out of the way", corner, (cap, sw, sh))
 spin(1.5)
 check("that line goes by itself", not w.cap.winfo_viewable())
+
+# the buttons under the orb, pressed with the real mouse; and the real keyboard
+app.s["widget"] = True
+spin(1)
+
+
+def picture(name: str) -> None:
+    out = io.BytesIO()
+    ImageGrab.grab().save(out, "PNG")
+    print(f"IMG {name} {base64.b64encode(out.getvalue()).decode()}")
+
+
+def push(button: str) -> None:
+    left, top, _, _ = box(w.win)
+    y = orb_buttons.H * w.pill_k / 2
+    spots = [
+        x for x in range(w.SIZE) if orb_buttons.hit(x, y, w.SIZE, w.pill_k) == button
+    ]
+    x = left + spots[len(spots) // 2]
+    u32.SetCursorPos(x, round(top + w.SIZE + w.LABEL_H + y))
+    for flag in (2, 4):
+        u32.mouse_event(flag, 0, 0, 0, 0)
+        spin(0.1)
+    spin(0.5)
+
+
+u32.SetForegroundWindow(front)
+push("mic")
+check("mute button", app.s["listening"] is False)
+picture("muted")
+push("mic")
+check("and on again", app.s["listening"] is True)
+push("type")
+check("the line to type in is open", w.box is not None)
+hands.type_text("现在几点 now")
+spin(0.5)
+picture("typing")
+hands.press("enter")
+spin(0.5)
+check("Enter sends what was typed", TYPED == ["现在几点 now"], TYPED)
+check("and it closes", w.box is None)
+check("your window has the keyboard again", u32.GetForegroundWindow() == front, who())
+push("type")
+hands.press("esc")
+spin(0.5)
+check("Esc closes it", w.box is None and len(TYPED) == 1)
 
 print(f"\n{len(FAILED)} failed: {FAILED}" if FAILED else "\nall passed")
 sys.exit(bool(FAILED))

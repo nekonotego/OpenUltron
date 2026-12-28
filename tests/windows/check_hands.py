@@ -322,6 +322,26 @@ if not found or "Opened" not in str(
 ):
     FAILED.append("open an app from Start")
 
+# Ultron's own window fills the screen, over the page (found live: the click hit it).
+d.focus(page)
+cover = subprocess.Popen(
+    [
+        sys.executable,
+        "-c",
+        "import tkinter as t; r = t.Tk(); r.title('Ultron');"
+        "r.geometry('1024x700+0+0'); r.after(300, r.focus_force); r.mainloop()",
+    ]
+)
+time.sleep(3)
+print("in front:", auto.GetForegroundControl())
+step(
+    "click behind Ultron's own window",
+    lambda: on_page("desktop_click", name="New chat"),
+    says="Clicked",
+    saw=["newchat"],
+)
+cover.kill()
+
 # Which browser do you mean? The one used last, also when Notepad covers both.
 seen = [d.browser_in_use()]
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"

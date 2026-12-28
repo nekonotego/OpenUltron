@@ -130,7 +130,7 @@ def test_hear_reuses_the_check(monkeypatch):
     ears.kws = None
     ears._read = lambda st: st.read()
     ears.app = SimpleNamespace(
-        s={"pause_s": 1.1},
+        s={"pause_s": 1.1, "listening": True},
         owner_at=0,
         conversing=False,
         set_state=lambda s: None,
@@ -262,3 +262,31 @@ def test_it_says_whether_it_can_hear_you(monkeypatch):
     for key in ("starting", "ready", "ready_name", "standby"):
         assert lang.note(key)
         assert set(lang._NOTES[key]) == {"zh", "ja", "es", "en"}
+
+
+def test_closing_the_microphone_stops_everything_it_was_hearing(monkeypatch, tmp_path):
+    """The button under the orb: while you dictate to someone else, nothing you say may
+    reach the AI, not even the sentence that was being recorded."""
+    monkeypatch.setattr(ud, "SETTINGS", tmp_path / "desktop.json")
+    told, stopped = [], []
+    app = ud.UltronApp.__new__(ud.UltronApp)
+    app.s, app.hud_talk, app.conversing = ud.load_settings(), True, True
+    app.mouth = SimpleNamespace(stop=lambda: stopped.append(1), tell=told.append)
+    app.set_state = lambda s: None
+    app.brain = SimpleNamespace(ask=lambda t: pytest.fail("it was sent"))
+    mic = Mic(monkeypatch, (LOUD, 1.0))
+    ears = ud.Ears.__new__(ud.Ears)
+    ears.app, ears.burst_stt = app, None
+
+    def read(stream):
+        if mic.i == 5:
+            app.mute(True)
+        return stream.read()
+
+    ears._read = read
+    monkeypatch.setattr(ud, "transcribe", lambda *a: pytest.fail("it was heard"))
+    ears._hear(mic, None, [], 30.0, wake_word=False)
+    assert stopped and told == ["muted"] and not app.conversing
+    assert not ud.load_settings()["listening"]  # still closed after a restart
+    app.mute(False)
+    assert told[-1] == "ready" and ud.load_settings()["listening"]

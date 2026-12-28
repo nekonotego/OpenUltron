@@ -369,6 +369,31 @@ def _glide(x: int, y: int) -> None:
         time.sleep(ms / 1000 / steps)
 
 
+def _on_top(hwnd: int, x: int, y: int) -> bool:
+    """Would a click at this point reach the window? (Its own menus and pop-ups count.)"""
+    find, root = _user32.WindowFromPoint, _user32.GetAncestor
+    find.argtypes, find.restype = [w.POINT], w.HWND
+    root.argtypes, root.restype = [w.HWND, w.UINT], w.HWND
+    there = root(find(w.POINT(int(x), int(y))), 2)
+    if there == hwnd:
+        return True
+    a, b = w.DWORD(), w.DWORD()
+    _user32.GetWindowThreadProcessId(there, ctypes.byref(a))
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(b))
+    return a.value == b.value and not _ours(there)
+
+
+def _reach(hwnd: int, x: int, y: int) -> bool:
+    """Bring the window up and wait until it really is there. Found live: Ultron's own
+    window filled the screen and the click meant for Chrome landed on it."""
+    for _ in range(4):
+        focus(hwnd)
+        if _on_top(hwnd, x, y):
+            return True
+        time.sleep(0.2)
+    return False
+
+
 def click_at(x: int, y: int, *, double: bool = False, right: bool = False) -> None:
     """Move the real mouse to screen point (x, y) and click."""
     down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)
@@ -1795,13 +1820,19 @@ def execute(action: str, args: dict[str, Any]) -> str:
                     except _Busy as busy:
                         return str(busy)
                 _unhide(win)  # so the check below sees the page as it is now
-            else:
-                focus(win.NativeWindowHandle)
+            elif _reach(win.NativeWindowHandle, ctrl.x, ctrl.y):
                 click_at(
                     ctrl.x,
                     ctrl.y,
                     double=args.get("double", False),
                     right=args.get("right", False),
+                )
+            elif args.get("right") or not _press_behind(
+                win, ctrl.x, ctrl.y, args.get("double", False), ctrl.name
+            ):
+                return (
+                    f"Not clicked: another window covers “{ctrl.name}” in {win.Name} "
+                    "and stays there. Tell the user."
                 )
             # Say whether it worked, so the brain doesn't report "done" on a click
             # that did nothing. Look a few times: GitHub swaps pages after ~1-2 s.

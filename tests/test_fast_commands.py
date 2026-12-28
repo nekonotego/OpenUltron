@@ -82,3 +82,50 @@ def test_the_box_really_moves_when_you_ask(monkeypatch, tmp_path):
         app._events()
     assert turns == ["bottom", "top"]
     assert json.loads(ud.SETTINGS.read_text())["caption"] == "bottom"
+
+
+@pytest.mark.parametrize(
+    "heard",
+    [
+        "Ahem.",
+        "Oh, oh, oh.",
+        "Ha ha ha.",
+        "Hmm.",
+        "咳咳。",
+        "哈哈哈",
+        "呃……",
+        "うーん。",
+    ]
+    + ["Bye, bye, bye, bye, bye, bye, bye, bye.", "Bum, bum, bum, bum."],
+)
+def test_a_cough_or_a_laugh_is_not_a_request(heard):
+    from ultron import lang
+
+    assert lang.NOISE.match(heard)
+
+
+@pytest.mark.parametrize(
+    "heard",
+    ["嗯", "嗯嗯", "うん", "uh-huh", "Bye.", "好", "no no no no", "你好", "Open it"],
+)
+def test_short_answers_still_count(heard):
+    from ultron import lang
+
+    assert not lang.NOISE.match(heard)
+
+
+def test_a_command_is_answered_in_its_language(monkeypatch):
+    seen = []
+
+    def stream(convo, *a, **k):
+        yield "好的。"
+        seen.append(convo)
+        return {"content": "好的。", "tool_calls": None}
+
+    monkeypatch.setattr(b, "_chat_stream", stream)
+    monkeypatch.setattr(b, "_prefetch", lambda *a: None)
+    monkeypatch.setattr(b, "desktop_control_enabled", lambda: True)
+    monkeypatch.setattr(b.lang, "multilingual", lambda: True)
+    monkeypatch.setattr(b.lang, "fixed_reply", lambda: "")
+    "".join(b.reply_stream("lang", [{"role": "user", "content": "打开第一个视频"}]))
+    assert "Chinese gets Simplified Chinese" in seen[0][-1]["content"]

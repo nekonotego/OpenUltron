@@ -1,14 +1,14 @@
-"""Ultron's answer as text on the screen while its window is closed or covered: what it
-heard you say, small, and what it is saying, below. Drawn with PIL like the info bar."""
+"""Ultron's answer as text on the screen while its window is closed or covered. Drawn
+with PIL like the info bar."""
 
 from __future__ import annotations
 
 from PIL import Image, ImageDraw
 
 from ultron.activity_bar import _font
-from ultron.pilot_pill import KEY, SS, _mix
+from ultron.pilot_pill import KEY, SS
 
-MAX_W, LINES = 640, 4  # logical width of the text; lines of an answer shown at once
+MAX_W, LINES = 420, 3  # logical width of the text; lines of an answer shown at once
 
 
 def joined(sentences: list[str]) -> str:
@@ -55,32 +55,32 @@ def wrap(text: str, width: float, measure) -> list[str]:  # noqa: ANN001
     return [*lines, line.rstrip()] if line.strip() else lines
 
 
-def render(you: str, said: str, scale: float) -> Image.Image:
-    """One caption, as wide as its text. *said* may still be empty: it is thinking."""
+def render(
+    you: str, said: str, scale: float, right: bool = False, light: bool = False
+) -> Image.Image:
+    """Only words, like subtitles: no box. White on something dark, black on something
+    *light*, with a thin edge of the other colour for what is neither.
+    What it heard you say stands there until the answer comes, then the answer."""
     s = SS * scale
-    big, small = _font(round(20 * s)), _font(round(13 * s))
-    top = wrap(you, MAX_W * s, small.getlength)[:2]
-    # a long answer: its newest lines, as in subtitles
-    main = wrap(said, MAX_W * s, big.getlength)[-LINES:] or ["…"]
-    pad, gap, step, tiny = 20 * s, 8 * s, 30 * s, 19 * s
-    text_w = max([small.getlength(x) for x in top] + [big.getlength(x) for x in main])
-    w = round(text_w + 2 * pad)
-    h = round(2 * pad * 0.8 + len(top) * tiny + (gap if top else 0) + len(main) * step)
-    img = Image.new("RGB", (w, h), KEY)
-    d = ImageDraw.Draw(img)
-    edge = _mix((40, 44, 52), (255, 59, 46), 0.45)
-    box = (s, s, w - 1 - s, h - 1 - s)
-    d.rounded_rectangle(
-        box, radius=16 * s, fill=(14, 16, 21), outline=edge, width=round(1.2 * s)
-    )
-    y = pad * 0.8
-    for line in top:
-        d.text(
-            (w / 2, y + tiny / 2), line, font=small, fill=(150, 158, 172), anchor="mm"
-        )
-        y += tiny
-    y += gap if top else 0
-    for line in main:
-        d.text((w / 2, y + step / 2), line, font=big, fill=(240, 243, 248), anchor="mm")
-        y += step
-    return img.resize((round(w / SS), round(h / SS)), Image.LANCZOS)
+    font = _font(round((17 if said else 14) * s))
+    # a long answer: its newest lines
+    lines = wrap(said or you, MAX_W * s, font.getlength)[-LINES:] or ["…"]
+    pad, step = 4 * s, (25 if said else 21) * s
+    w = round(max(font.getlength(x) for x in lines) + 2 * pad)
+    ink, edge = (245, 247, 250), (20, 21, 26)
+    if light:
+        ink, edge = edge, ink
+    words = Image.new("RGB", (w, round(len(lines) * step + 2 * pad)), edge)
+    around = Image.new("L", words.size)
+    d, m = ImageDraw.Draw(words), ImageDraw.Draw(around)
+    for i, line in enumerate(lines):
+        at = (w - pad if right else w / 2, pad + (i + 0.5) * step)
+        anchor = "rm" if right else "mm"
+        d.text(at, line, font=font, fill=ink, anchor=anchor)
+        m.text(at, line, 255, font=font, anchor=anchor, stroke_width=round(1.5 * s))
+    size = round(w / SS), round(words.height / SS)
+    # See-through is all or nothing: a half-blended rim would be a dark, ragged line.
+    around = around.resize(size, Image.LANCZOS).point(lambda v: 255 * (v > 127))
+    img = Image.new("RGB", size, KEY)
+    img.paste(words.resize(size, Image.LANCZOS), mask=around)
+    return img

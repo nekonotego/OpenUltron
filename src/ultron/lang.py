@@ -227,6 +227,14 @@ HALLUCINATION_INTL = re.compile(
     re.I,
 )
 HALLUCINATION_CJK = HALLUCINATION_INTL
+# A cough, a laugh, humming: nothing was said. Found live: "Ahem." got an answer in the
+# middle of a job. Not 嗯, うん or "uh-huh": those can be a yes.
+NOISE = re.compile(
+    r"^(?!\W*u+h+\W*huh)\W*((ahem|a+h+|e+h+|u+h+|u+m+|h+m+|o+h*|ooh|huh|ha|heh?|ho|咳|啊|呃|额|哦|噢|喔|唔|哈|"
+    r"ええと|えっと|えー|あー|うーん|ふむ|eh)\W*)+$"
+    r"|^\W*(?P<w>bye|bum|do|da|la|na|boom)(\W+(?P=w)){3,}\W*$",
+    re.I,
+)
 
 
 # -- what Ultron says in each language ---------------------------------------------
@@ -281,6 +289,12 @@ _NOTES = {  # shown on the screen, not spoken
         "ja": "準備できました。「ウルトロン」と呼んでから話してください。",
         "es": "Listo. Di «Ultron» y luego habla.",
         "en": 'Ready. Say "Ultron" first.',
+    },
+    "muted": {
+        "zh": "麦克风已关。点光球下面的话筒再打开。",
+        "ja": "マイクはオフです。オーブ下のマイクを押すとオンになります。",
+        "es": "Micrófono apagado. Púlsalo bajo el orbe para encenderlo.",
+        "en": "Microphone off. Press it under the orb to turn it on.",
     },
     "standby": {
         "zh": "待机中。先叫一声「奥创」，我才会听。",

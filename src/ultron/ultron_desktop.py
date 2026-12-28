@@ -1152,7 +1152,8 @@ class Ears:
         self.stt = stt
         log.info("Ears ready")
         talk = self.app.hud_talk or self.app.s.get("always_talk")
-        self.app.mouth.tell("ready" if talk else "ready_name")
+        on = self.app.s["listening"]  # you may have closed the microphone last time
+        self.app.mouth.tell("muted" if not on else "ready" if talk else "ready_name")
         self.app.mouth.say("Ultron online.")
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
@@ -1430,6 +1431,7 @@ class Ears:
             not text
             or _HALLUCINATION.match(text)
             or lang.HALLUCINATION_INTL.match(text)
+            or lang.NOISE.match(text)
             or not voice_id.is_owner(audio)
         ):
             return noise
@@ -1468,6 +1470,8 @@ class Ears:
                 self.app.mouth.say(lang.ack())
                 self.app.conversing = True
             return
+        if not self.app.s["listening"]:  # you closed the microphone meanwhile
+            return
         self.app.set_state("thinking")
         # Nothing but silence since the check: its text still stands.
         tail = audio[early.get("samples", 0) :]
@@ -1493,6 +1497,7 @@ class Ears:
             not text
             or _HALLUCINATION.match(text)
             or lang.HALLUCINATION_INTL.match(text)
+            or lang.NOISE.match(text)
         ):
             if wake_word:
                 self.app.mouth.say(lang.ack(heard.lang if text else None))
@@ -1595,6 +1600,22 @@ def hud_in_view() -> bool:
     middle = wintypes.POINT((r.left + r.right) // 2, (r.top + r.bottom) // 2)
     top = user32.GetAncestor(user32.WindowFromPoint(middle), 2)
     return top & 0xFFFFFFFF == hwnd & 0xFFFFFFFF
+
+
+def is_light(x: int, y: int, w: int, h: int) -> bool:
+    """Is this part of the screen bright? Fifteen points are looked at, no picture."""
+    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+    dc = user32.GetDC(0)
+    try:
+        seen = [
+            gdi32.GetPixel(dc, x + w * i // 6, y + h * j // 4)
+            for i in range(1, 6)
+            for j in range(1, 4)
+        ]
+    finally:
+        user32.ReleaseDC(0, dc)
+    bright = [(c & 255) + (c >> 8 & 255) + (c >> 16 & 255) > 380 for c in seen]
+    return sum(bright) > len(bright) / 2
 
 
 def open_hud() -> None:
@@ -1723,6 +1744,8 @@ class Widget:
     def __init__(self, app: UltronApp):
         import tkinter as tk
 
+        from ultron import orb_buttons
+
         self.app = app
         self.SIZE = round(
             96 * ctypes.windll.user32.GetDpiForSystem() / 96
@@ -1736,10 +1759,12 @@ class Widget:
         )
         self.win.configure(bg=self.KEY)
         self.LABEL_H = round(self.SIZE * 0.3)
+        self.pill_k = self.SIZE / 96
+        self.H = self.SIZE + self.LABEL_H + round(orb_buttons.H * self.pill_k)
         self.canvas = tk.Canvas(
             self.win,
             width=self.SIZE,
-            height=self.SIZE + self.LABEL_H,
+            height=self.H,
             bg=self.KEY,
             highlightthickness=0,
             bd=0,
@@ -1756,15 +1781,18 @@ class Widget:
             self.SIZE // 2, ty, text="ULTRON", fill="#ff3b2e", font=font
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
+        x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.H - 60)
         # keep it on screen, counting every monitor (the virtual desktop)
         m = ctypes.windll.user32.GetSystemMetrics
         vx, vy, vw, vh = m(76), m(77), m(78), m(79)
         x, y = (
             min(max(vx, x), vx + vw - self.SIZE),
-            min(max(vy, y), vy + vh - self.SIZE),
+            min(max(vy, y), vy + vh - self.H),
         )
-        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+        self.win.geometry(f"{self.SIZE}x{self.H}+{x}+{y}")
+        self.row = self.canvas.create_image(0, self.SIZE + self.LABEL_H, anchor="nw")
+        self.row_shows: bool | None = None
+        self.box = None  # where you type, while it is open
         self.frames: dict[str, list] = {}
         self.tick, self.press, self.shown = 0, None, None
         # Rendering all looks takes a few seconds, so do it off the UI thread.
@@ -1805,7 +1833,6 @@ class Widget:
         """Pilot mode's pill (drawn by pilot_pill): top centre, see-through to clicks."""
         from ultron import pilot_pill
 
-        self.pill_k = self.SIZE / 96
         w, h = round(pilot_pill.W * self.pill_k), round(pilot_pill.H * self.pill_k)
         self.pill = tk.Toplevel(self.root)
         self.pill.overrideredirect(True)
@@ -1876,18 +1903,27 @@ class Widget:
         if frame == self.cap_last:
             return
         shown, self.cap_last = bool(self.cap_last), frame
-        img = caption.render(you, said, self.pill_k * (0.75 if note else 1))
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        gap = round(70 * self.pill_k)
+
+        def place_of(w: int, h: int) -> tuple[int, int]:
+            if place == "corner":
+                return sw - w - gap // 3, gap
+            y = {"top": gap, "bottom": sh - h - gap}.get(place, (sh - h) // 2)
+            return (sw - w) // 2, y
+
+        k, right = self.pill_k * (0.85 if note else 1), place == "corner"
+        img = caption.render(you, said, k, right)
+        if not shown:  # what is behind it; its own words aren't there yet
+            self.cap_light = is_light(*place_of(*img.size), *img.size)
+        if self.cap_light:
+            img = caption.render(you, said, k, right, light=True)
         self.cap_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.cap_label.configure(image=self.cap_img)
         if not shown:
             self.cap.deiconify()
         self.cap.attributes("-topmost", True)
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        (w, h), gap = img.size, round(70 * self.pill_k)
-        y = {"top": gap, "bottom": sh - h - gap}.get(place, (sh - h) // 2)
-        x = (sw - w) // 2
-        if place == "corner":
-            x, y = sw - w - gap // 3, gap
+        (w, h), (x, y) = img.size, place_of(*img.size)
         self.cap.geometry(f"{w}x{h}+{x}+{y}")
 
     def _bar_frame(self) -> None:
@@ -1964,13 +2000,79 @@ class Widget:
             self.press[4] = True
             self.win.geometry(f"+{wx + dx}+{wy + dy}")
 
-    def _up(self, _e):
+    def _up(self, e):
         if self.press and self.press[4]:
             self.app.s["widget_pos"] = [self.win.winfo_x(), self.win.winfo_y()]
             save_settings(self.app.s)
         else:
-            open_hud()
+            from ultron import orb_buttons
+
+            y = e.y - self.SIZE - self.LABEL_H
+            button = orb_buttons.hit(e.x, y, self.SIZE, self.pill_k)
+            if button == "mic":
+                self.app.mute(self.app.s["listening"])
+            elif button == "type":
+                self._type_box()
+            elif y < 0:
+                open_hud()
         self.press = None
+
+    def _type_box(self) -> None:
+        """A line to type to Ultron, beside the orb. Enter sends it, Esc closes it."""
+        import tkinter as tk
+
+        if self.box is not None:
+            self._close_box()
+            return
+        k, user32 = self.pill_k, ctypes.windll.user32
+        self.box_back = user32.GetForegroundWindow()  # your window, given back after
+        self.box = box = tk.Toplevel(self.root, bg="#4a505c")
+        box.overrideredirect(True)
+        box.attributes("-topmost", True)
+        entry = tk.Entry(
+            box,
+            bg="#181b22",
+            fg="#f5f7fa",
+            insertbackground="#f5f7fa",
+            relief="flat",
+            font=("Segoe UI", 11),
+        )
+        w, h = round(320 * k), round(34 * k)
+        pad = max(1, round(k))
+        entry.place(x=pad, y=pad, width=w - 2 * pad, height=h - 2 * pad)
+        x, y = self._bar_place(w, h)
+        box.geometry(f"{w}x{h}+{x}+{y + round(44 * k)}")  # the info bar is above it
+
+        def send(_e) -> None:  # noqa: ANN001
+            text = entry.get().strip()
+            self._close_box()
+            if text:
+                self.app.typed(text)
+
+        entry.bind("<Return>", send)
+        entry.bind("<Escape>", lambda _e: self._close_box())
+        box.update_idletasks()
+        user32.SetForegroundWindow(user32.GetParent(box.winfo_id()))
+        entry.focus_force()
+
+    def _close_box(self) -> None:
+        if self.box is not None:
+            self.box.destroy()
+            self.box = None
+            ctypes.windll.user32.SetForegroundWindow(self.box_back)
+
+    def _row_frame(self) -> None:
+        """The buttons, drawn again only when the microphone changed."""
+        from PIL import ImageTk
+
+        from ultron import orb_buttons
+
+        on = bool(self.app.s["listening"])
+        if on != self.row_shows:
+            self.row_shows = on
+            img = orb_buttons.render(self.SIZE, self.pill_k, on)
+            self.row_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced ones
+            self.canvas.itemconfigure(self.row, image=self.row_img)
 
     def _frame(self):
         if self.app.done:
@@ -1980,6 +2082,7 @@ class Widget:
         try:
             self._bar_frame()
             self._caption_frame()
+            self._row_frame()
         except Exception:  # these must never freeze the orb
             log.exception("Info bar or caption not drawn")
             self.app.activity, self.app.mouth.you = {}, ""
@@ -2201,6 +2304,20 @@ class UltronApp:
                 self.mouth.stop()
 
         return fn
+
+    def mute(self, off: bool) -> None:
+        """The microphone, from the button under the orb. What it is saying stops too."""
+        self.s["listening"] = not off
+        save_settings(self.s)
+        if off:
+            self.mouth.stop()
+            self.conversing = False
+        self.mouth.tell("muted" if off else "ready" if self.hud_talk else "ready_name")
+
+    def typed(self, text: str) -> None:
+        """Something typed beside the orb: the same as saying it."""
+        self.mouth.stop()
+        threading.Thread(target=self.brain.ask, args=(text,), daemon=True).start()
 
     def _set_mic(self, name: str):
         def fn(_icon, _item):
