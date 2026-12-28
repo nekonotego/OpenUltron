@@ -617,6 +617,7 @@ class Mouth:
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
         self.you, self.caption = "", []  # what you said, and the answer to it so far
         self.asked = 0.0
+        self.note, self.note_until = lang.note("starting"), time.time() + 180
         self._sapi = None
         from ultron import ultron_voice
         from ultron.aec import EchoCanceller
@@ -628,6 +629,10 @@ class Mouth:
         ultron_voice.warm()  # so the first reply isn't held up by scipy's import
         threading.Thread(target=self._synth, daemon=True, name="ultron-voice").start()
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
+
+    def tell(self, key: str) -> None:
+        """A line on the screen for a few seconds, not spoken: can it hear you now?"""
+        self.note, self.note_until = lang.note(key), time.time() + 5
 
     def say(self, text: str) -> None:
         if has_words(text):  # any letter or digit, in any script (not just a-z)
@@ -730,6 +735,19 @@ class Mouth:
             finally:
                 self.busy = False
                 self.last_spoke = time.time()
+
+
+# How loud is speech? Measured against the room; the floors only keep out a silent room's
+# hiss. Found live on a laptop mic: noise 12-60 and half of what was said under 890, so
+# the old floor of 500 threw soft sentences away without a word in the log.
+def starts(level: float, noise: float, over: float = 3, echoing: bool = False) -> bool:
+    """You began to talk. While Ultron's own voice may be in the mic: only loud."""
+    return level > max(noise * over, 500 if echoing else 220)
+
+
+def goes_on(level: float, noise: float) -> bool:
+    """Still talking: soft last syllables count too."""
+    return level > max(noise * 1.8, 150)
 
 
 class PreRoll:
@@ -1133,6 +1151,8 @@ class Ears:
         wake, stt = self._models()
         self.stt = stt
         log.info("Ears ready")
+        talk = self.app.hud_talk or self.app.s.get("always_talk")
+        self.app.mouth.tell("ready" if talk else "ready_name")
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
             self.restart.clear()
@@ -1196,7 +1216,7 @@ class Ears:
     def _loop(self, stream, wake, stt) -> None:
         s = self.app.s
         mouth = self.app.mouth
-        noise = 300.0
+        noise = 100.0  # a usual room, until this one is known
         pre = PreRoll()  # the soft start of what you say is under the loudness bar
         recent: collections.deque = collections.deque(maxlen=25)  # 2 s, for voice ID
         while not self.restart.is_set():
@@ -1245,7 +1265,7 @@ class Ears:
             echoing = mouth.speaking or time.time() - mouth.last_spoke < 0.6
             # With echo cancelling the leftover echo is faint, so a normal voice gets through.
             over = 4 if mouth.aec.active else 6
-            loud = level > max(noise * (over if echoing else 3), 500)
+            loud = starts(level, noise, over if echoing else 3, echoing)
             if talk and loud:
                 self.app.set_state("hearing")
                 # No voiceprint: anyone in the room, or the TV, would be answered.
@@ -1282,7 +1302,7 @@ class Ears:
                     frames.append(c)
                     lv = float(np.sqrt(np.mean(c.astype(np.float32) ** 2)))
                     peak = max(peak, lv)
-                    quiet = quiet + 1 if lv < max(noise * 1.8, 250) else 0
+                    quiet = 0 if goes_on(lv, noise) else quiet + 1
                 frames = [*pre.frames(mouth), *frames]
                 audio = np.concatenate(frames).astype(np.float32) / 32768.0
                 audio = np.concatenate(
@@ -1344,7 +1364,7 @@ class Ears:
             frames.append(chunk)
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
             # A lower bar than "voiced": soft last syllables are still you talking.
-            still = still + 1 if level <= max(noise * 1.8, 250) else 0
+            still = 0 if goes_on(level, noise) else still + 1
             if not still:
                 pause, done = s["pause_s"], False
             if done and not stream.waiting():
@@ -1355,7 +1375,7 @@ class Ears:
                     break
                 if not done:
                     pause = max(pause, UNFINISHED_PAUSE_S)
-            if level > max(noise * 2.5, 400):
+            if level > max(noise * 2.5, 180):
                 last_voice, voiced = time.time(), True
                 # when that sound was captured (the mic queue can lag behind)
                 captured = getattr(stream, "last_captured", None)  # monotonic clock
@@ -1380,12 +1400,12 @@ class Ears:
         """Any 80 ms above the "still talking" bar of _record."""
         n = len(audio) // CHUNK
         level = np.sqrt((audio[: n * CHUNK].reshape(n, CHUNK) ** 2).mean(axis=1))
-        return bool((level * 32768 > max(noise * 1.8, 250)).any())
+        return any(goes_on(lv, noise) for lv in level * 32768)
 
     def _dictate(self, stream, stt, chunk, pre, noise: float) -> float:
         """Dictation on: type what you say where your cursor is; no answers."""
         level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
-        if level <= max(noise * 3, 500):
+        if not starts(level, noise):
             pre.append(chunk)
             self.app.set_state("dictating")
             if time.time() - self.app.dictating > 60:  # a minute of silence: off
@@ -1839,16 +1859,22 @@ class Widget:
         # the middle of a job: the info bar shows that.
         busy = self.app.activity.get("state") == "working"
         stay = mouth.speaking or quiet < (3 if said or busy else 20)
-        if not (mouth.you or said) or not stay or place == "off" or hud_in_view():
+        you = mouth.you
+        note = time.time() < mouth.note_until and not (stay and (you or said))
+        if note:  # whether it can hear you: shown over its own window too
+            you, said = "", mouth.note
+        elif not (you or said) or not stay or hud_in_view():
+            place = "off"
+        if place == "off":
             if self.cap_last:
                 self.cap.withdraw()
                 self.cap_last = ()
             return
-        frame = (mouth.you, said, place)
+        frame = (you, said, place)
         if frame == self.cap_last:
             return
         shown, self.cap_last = bool(self.cap_last), frame
-        img = caption.render(mouth.you, said, self.pill_k)
+        img = caption.render(you, said, self.pill_k)
         self.cap_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.cap_label.configure(image=self.cap_img)
         if not shown:
@@ -2065,6 +2091,8 @@ class UltronApp:
                         # (the follow-up window after its last reply). Standby means
                         # only "Ultron" wakes it.
                         self.conversing = False
+                        if not self.s.get("always_talk"):
+                            self.mouth.tell("standby")
                 self.hud_talk = talk
                 vision = bool(d.get("vision_on"))
                 float_hud(vision and bool(d.get("vision_mini")))

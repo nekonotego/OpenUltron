@@ -206,3 +206,59 @@ def test_brain_is_told_last(voice_file, monkeypatch):
     monkeypatch.setattr(ub, "_chat_stream", fake)
     ub.reply("t-reply-lang", [{"role": "user", "content": "讲个笑话"}])
     assert "Always reply in Japanese" in seen[0][-1]["content"]
+
+
+# -- a quiet microphone ----------------------------------------------------------------
+
+
+def talk(monkeypatch, *plan, noise_first=2.0):
+    """The real loop with the window open: what reaches _hear, and how much of it."""
+    mic = Mic(monkeypatch, (QUIET, noise_first), *plan, (QUIET, 3.0))
+    got, end = [], len(mic.levels)
+    ears = ud.Ears.__new__(ud.Ears)
+    ears.kws, ears.burst_stt = None, None
+    ears.restart = SimpleNamespace(is_set=lambda: mic.i >= end)
+    ears._read = lambda st: st.read()
+    mouth = SimpleNamespace(
+        speaking=False, last_spoke=0.0, said=[], aec=SimpleNamespace(active=True)
+    )
+    ears.app = SimpleNamespace(
+        s={"listening": True, "pause_s": 1.1, "follow_up_s": 8},
+        mouth=mouth,
+        hud_listening=False,
+        hud_talk=True,
+        dictating=0,
+        conversing=False,
+        activity={},
+        set_state=lambda s: None,
+    )
+
+    def hear(stream, stt, frames, noise, **k):
+        got.append(len(ud.Ears._record(ears, stream, frames, noise)) / ud.SR)
+
+    ears._hear = hear
+    monkeypatch.setattr(ud.voice_id, "active", lambda: True)
+    ears._loop(mic, None, None)
+    return got
+
+
+def test_a_soft_voice_in_a_quiet_room_is_heard(monkeypatch):
+    # Found live: 40 s with the window open, not one word in the log. The mic is quiet
+    # (noise 22) and the voice stayed under the old fixed bar of 500.
+    got = talk(monkeypatch, (300, 0.6), (190, 1.0), (300, 0.6))
+    assert len(got) == 1 and got[0] > 2.2  # once, whole, not cut at the soft middle
+
+
+def test_a_quiet_room_stays_quiet(monkeypatch):
+    assert talk(monkeypatch, (120, 1.0), (40, 2.0)) == []
+
+
+def test_ultrons_own_echo_still_needs_a_loud_voice():
+    assert not ud.starts(400, 30, 4, echoing=True) and ud.starts(600, 30, 4, True)
+    assert not ud.starts(500, 200)  # a noisy room raises the bar as before
+
+
+def test_it_says_whether_it_can_hear_you(monkeypatch):
+    for key in ("starting", "ready", "ready_name", "standby"):
+        assert lang.note(key)
+        assert set(lang._NOTES[key]) == {"zh", "ja", "es", "en"}

@@ -39,6 +39,7 @@ app.toggle_widget = lambda: None
 app.mouth = SimpleNamespace(
     you="", caption=[], speaking=False, last_spoke=0.0, asked=0.0
 )
+app.mouth.note, app.mouth.note_until = "", 0.0
 w = desk.Widget(app)
 
 
@@ -155,6 +156,12 @@ app.mouth.speaking = True
 spin(0.6)
 check("not while Ultron's window shows it", not w.cap.winfo_viewable())
 check("no Ultron window here", real() is False)
+app.mouth.speaking, app.mouth.last_spoke, app.mouth.asked = False, 0.0, 0.0
+app.mouth.note, app.mouth.note_until = "可以说话了。", time.time() + 1.5
+spin(0.6)
+check("can it hear you: also over its window", bool(w.cap.winfo_viewable()))
+spin(1.5)
+check("that line goes by itself", not w.cap.winfo_viewable())
 
 print(f"\n{len(FAILED)} failed: {FAILED}" if FAILED else "\nall passed")
 sys.exit(bool(FAILED))

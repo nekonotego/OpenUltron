@@ -263,6 +263,40 @@ def fixed_reply() -> str:
     return ultron_voice.settings()["reply_lang"]
 
 
+_NOTES = {  # shown on the screen, not spoken
+    "starting": {
+        "zh": "正在启动，还听不见。大约一分钟后会告诉你可以说话。",
+        "ja": "起動中です。まだ聞こえません。約1分後にお知らせします。",
+        "es": "Arrancando: aún no te oigo. Te aviso en un minuto.",
+        "en": "Starting: I can't hear you yet. I'll tell you in about a minute.",
+    },
+    "ready": {
+        "zh": "可以说话了。",
+        "ja": "どうぞ、話してください。",
+        "es": "Ya puedes hablar.",
+        "en": "You can talk now.",
+    },
+    "ready_name": {
+        "zh": "准备好了。先叫一声「奥创」再说。",
+        "ja": "準備できました。「ウルトロン」と呼んでから話してください。",
+        "es": "Listo. Di «Ultron» y luego habla.",
+        "en": 'Ready. Say "Ultron" first.',
+    },
+    "standby": {
+        "zh": "待机中。先叫一声「奥创」，我才会听。",
+        "ja": "待機中です。「ウルトロン」と呼ぶと聞きます。",
+        "es": "En espera. Di «Ultron» y te escucho.",
+        "en": 'On standby. Say "Ultron" and I\'ll listen.',
+    },
+}
+
+
+def note(key: str) -> str:
+    """Can Ultron hear you right now, and what to do if not."""
+    code = (fixed_reply() or primary()) if multilingual() else "en"
+    return _NOTES[key].get(code, _NOTES[key]["en"])
+
+
 def ack(code: str | None = None) -> str:
     """What Ultron says when it heard its name and nothing after it."""
     if not multilingual():
