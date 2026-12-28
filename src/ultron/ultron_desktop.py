@@ -1153,6 +1153,7 @@ class Ears:
         log.info("Ears ready")
         talk = self.app.hud_talk or self.app.s.get("always_talk")
         self.app.mouth.tell("ready" if talk else "ready_name")
+        self.app.mouth.say("Ultron online.")
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
             self.restart.clear()
@@ -2313,11 +2314,10 @@ class UltronApp:
     def _boot(self) -> None:
         self.set_state("starting")
         ensure_services()
-        # Online as soon as the brain answers; the voice models keep loading in the background.
-        self.set_state("idle")
+        # Still "starting" until the ears are ready: found live, it said "online" 50 s
+        # before it could hear, and everything said in between was lost.
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
-        self.mouth.say("Ultron online.")
 
     def run(self) -> None:
         import pystray
