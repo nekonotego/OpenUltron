@@ -95,7 +95,7 @@ Keys work for Claude, OpenAI, Gemini, DeepSeek, GLM, Kimi, Qwen, MiniMax, Grok, 
 - **Spreadsheets:** fills and reads tables in Google Sheets, Excel or LibreOffice in one go, checks what arrived, and asks before replacing your cells.
 - **Its own eyes:** words that are only drawn (cells, pictures, a game's menu) are read on your PC, also in windows behind others. No picture is sent or saved, and it looks again only where something changed. Only for an icon without any words, a picture of that window goes to the AI you chose.
 - **Research in the background:** searches, then reads up to 6 pages at once without a window or your sign-ins.
-- **Longer jobs:** split into parts with progress ("2/3 check stock") in the info bar.
+- **Longer jobs:** split into parts with progress ("2/3 check stock") in the info bar. When a step needs your yes, the rest goes on after it.
 - Reads covered and minimized windows, with a model on your PC.
 
 ### Safety
