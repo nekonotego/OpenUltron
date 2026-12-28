@@ -1822,7 +1822,6 @@ class Widget:
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
         self.yours = 0  # the window you work in: a press on the orb takes its keyboard
         for ev, fn in (
-            ("<Enter>", self._note_yours),
             ("<ButtonPress-1>", self._down),
             ("<B1-Motion>", self._drag),
             ("<ButtonRelease-1>", self._up),
@@ -1992,8 +1991,12 @@ class Widget:
         self.pill_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.pill_label.configure(image=self.pill_img)
 
-    def _note_yours(self, _e) -> None:  # noqa: ANN001
-        self.yours = ctypes.windll.user32.GetForegroundWindow()
+    def _note_yours(self) -> None:
+        user32, pid = ctypes.windll.user32, ctypes.c_ulong()
+        front = user32.GetForegroundWindow()
+        user32.GetWindowThreadProcessId(front, ctypes.byref(pid))
+        if front and pid.value != os.getpid():
+            self.yours = front
 
     def _down(self, e):
         self.press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
@@ -2083,6 +2086,7 @@ class Widget:
         if self.app.done:
             self.root.destroy()
             return
+        self._note_yours()
         self._pill_frame()
         try:
             self._bar_frame()
