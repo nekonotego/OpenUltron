@@ -174,6 +174,12 @@ corner = cap[0] > sw / 2 and sw - 60 < cap[2] <= sw and cap[3] < sh * 0.25
 check("in the top right corner, out of the way", corner, (cap, sw, sh))
 spin(1.5)
 check("that line goes by itself", not w.cap.winfo_viewable())
+app.s["caption"] = "off"
+app.mouth.note_until = time.time() + 1.5
+spin(0.6)
+check("also with the answers off", bool(w.cap.winfo_viewable()))
+app.s["caption"] = "center"
+spin(1.5)
 
 # the buttons under the orb, pressed with the real mouse; and the real keyboard
 app.s["widget"] = True

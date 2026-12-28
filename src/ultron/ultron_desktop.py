@@ -1891,9 +1891,9 @@ class Widget:
         stay = mouth.speaking or quiet < (3 if said or busy else 20)
         you = mouth.you
         note = time.time() < mouth.note_until and not (stay and (you or said))
-        if note:  # whether it can hear you: shown over its own window too
-            you, said = "", mouth.note
-            place = "off" if place == "off" else "corner"  # out of your way
+        if note:  # whether it can hear you: shown over its own window too, and with
+            # the answers off. Found live: both off, it looked broken for hours.
+            you, said, place = "", mouth.note, "corner"
         elif not (you or said) or not stay or hud_in_view():
             place = "off"
         if place == "off":
@@ -2211,6 +2211,8 @@ class UltronApp:
                         self.conversing = False
                         if not self.s.get("always_talk"):
                             self.mouth.tell("standby")
+                    elif not self.s["listening"]:  # you opened it to talk: it can't
+                        self.mouth.tell("muted")
                 self.hud_talk = talk
                 vision = bool(d.get("vision_on"))
                 float_hud(vision and bool(d.get("vision_mini")))

@@ -7,8 +7,7 @@ on:
       - 'src/ultron/cli/**'
       - 'tests/install/**'
       - '.github/workflows/installer-integration.yml'
-  schedule:
-    - cron: '0 6 * * *'
+  workflow_dispatch:
 
 jobs:
   container-matrix:

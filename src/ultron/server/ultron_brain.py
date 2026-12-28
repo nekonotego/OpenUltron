@@ -305,7 +305,8 @@ TOOLS = [
         "function": {
             "name": "answers_place",
             "description": "Move your own answer box (the text of your replies on the "
-            "screen), or turn it off. A setting, not a code change.",
+            "screen). A setting, not a code change. off hides every answer: only "
+            "when the user clearly asks to see no answers at all.",
             "parameters": {
                 "type": "object",
                 "properties": {
