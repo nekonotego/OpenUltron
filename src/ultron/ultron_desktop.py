@@ -2210,7 +2210,8 @@ class UltronApp:
                         # only "Ultron" wakes it.
                         self.conversing = False
                         if not self.s.get("always_talk"):
-                            self.mouth.tell("standby")
+                            on = self.s["listening"]
+                            self.mouth.tell("standby" if on else "muted")
                     elif not self.s["listening"]:  # you opened it to talk: it can't
                         self.mouth.tell("muted")
                 self.hud_talk = talk
