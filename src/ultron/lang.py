@@ -536,6 +536,19 @@ INSTANT_TRIM = re.compile(
     re.I,
 )
 
+# Something to do on the PC or the page that is open (ultron_brain._PC_TASK in English).
+# Not "几点" (what time), 点 alone, or a search on the web.
+PC_TASK_INTL = re.compile(
+    r"点击|點擊|点一下|點一下|点开|點開|(?<!几)(?<!幾)[点點][这那第這]|按一下|按下|打开|打開|"
+    r"开一下|关掉|關掉|关闭|關閉|关上|往[下上]|[下上][滑翻滚]|滚动|滾動|输入|輸入|播放|暂停|暫停|"
+    r"静音|靜音|[下上]一[个個首页頁集条條]|返回|切换|切換|切到|最小化|最大化|选中|選中|选择|選擇|拖[到动動]|"
+    r"クリック|押して|開[いけ]|閉じて|スクロール|入力して|再生して|一時停止|ミュート|"
+    r"次の(動画|曲|ページ|タブ)|前の(動画|曲|ページ|タブ)|戻って|選んで|切り替え|"
+    r"\b(haz clic|abre|abrir|cierra|cerrar|pulsa|desplaza|escribe|reproduce|pausa|"
+    r"silencia|siguiente|anterior|vuelve|selecciona|minimiza|maximiza)\b",
+    re.I,
+)
+
 # Approvals for Ultron's own code changes (self_dev), in every language.
 GO_INTL = r"开始|開始|可以|批准|同意|继续|繼續|做吧|动手|動手|去做|好的|是的|进行|進行|はい|お願い|進めて|始めて|やって|(?<![a-z])s[ií](?![a-z])|adelante|hazlo|aprueba|contin[uú]a|empieza"
 APPLY_INTL = r"应用|應用|合并|合併|安装|安裝|装上|裝上|適用|マージ|インストール|反映|(?<![a-z])aplica|fusiona|instala"

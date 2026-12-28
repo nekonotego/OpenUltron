@@ -71,7 +71,7 @@ _DEFAULTS = {
     "always_talk": False,
     # Ultron's answer as text on the screen while its window isn't in view:
     # center, bottom, top, corner (top right) or off
-    "caption": "center",
+    "caption": "corner",
 }
 _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
@@ -1853,7 +1853,7 @@ class Widget:
 
         from ultron import caption
 
-        mouth, place = self.app.mouth, self.app.s.get("caption", "center")
+        mouth, place = self.app.mouth, self.app.s["caption"]
         said = caption.joined(mouth.caption[-3:])  # subtitles: what it says now
         quiet = time.time() - max(mouth.last_spoke, mouth.asked)
         # Gone 3 s after the last word. With no answer yet it waits for one, but not in
@@ -2040,7 +2040,7 @@ class UltronApp:
     }
 
     def __init__(self):
-        self.started = time.time()
+        self.started = self.moved = time.time()
         self.s = load_settings()
         self.mouth = Mouth(self.s)
         self.brain = Brain(self.mouth)
@@ -2109,6 +2109,9 @@ class UltronApp:
                 self.pilot_info = {
                     k: d.get(f"pilot_{k}") or 0 for k in ("step", "since", "took")
                 }
+                if d.get("caption_at", 0) > self.moved:  # "put your answers top right"
+                    self.moved = d["caption_at"]
+                    self._set_caption(d["caption"])(None, None)
                 if d.get("restart_at", 0) > self.started:  # "Ultron, restart yourself"
                     self._restart()
                 for ev in d.get("events", []):
@@ -2234,9 +2237,7 @@ class UltronApp:
                         Item(
                             lang.menu(label),
                             self._set_caption(place),
-                            checked=lambda _i, p=place: (
-                                self.s.get("caption", "center") == p
-                            ),
+                            checked=lambda _i, p=place: self.s["caption"] == p,
                             radio=True,
                         )
                         for place, label in (

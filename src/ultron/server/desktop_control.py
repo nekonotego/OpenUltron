@@ -473,6 +473,17 @@ def app_window(app: str) -> int | None:
 _BROWSERS = {"msedge", "chrome", "firefox", "brave", "opera", "vivaldi"}
 
 
+def browser_in_use() -> str:
+    """The user's browser used last ("Edge", "Chrome"...), or "" without one open."""
+    for hwnd in _windows(_BROWSERS):  # top to bottom
+        if not _ours(hwnd):
+            pid = w.DWORD()
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            name = psutil.Process(pid.value).name().lower().removesuffix(".exe")
+            return "Edge" if name == "msedge" else name.capitalize()
+    return ""
+
+
 def switch_to_tab(site: str) -> bool:
     """Bring forward a browser tab already showing *site* ("github.com" -> a tab named
     "... GitHub"); False if none. ponytail: matches the tab title, not its URL."""

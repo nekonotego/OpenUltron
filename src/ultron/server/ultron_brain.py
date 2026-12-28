@@ -156,6 +156,9 @@ class _Either:
     def match(self, text: str):  # noqa: ANN201
         return next((m for p in self.patterns if (m := p.match(text))), None)
 
+    def search(self, text: str):  # noqa: ANN201
+        return next((m for p in self.patterns if (m := p.search(text))), None)
+
 
 _YES = _Either(_YES, lang.YES_INTL)
 _NO = _Either(_NO, lang.NO_INTL)
@@ -294,6 +297,24 @@ TOOLS = [
                         "enum": ["today", "yesterday", "week", "month", "all"],
                     }
                 },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "answers_place",
+            "description": "Move your own answer box (the text of your replies on the "
+            "screen), or turn it off. A setting, not a code change.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "place": {
+                        "type": "string",
+                        "enum": ["top right", "top", "center", "bottom", "off"],
+                    }
+                },
+                "required": ["place"],
             },
         },
     },
@@ -1015,6 +1036,14 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
             from ultron.server import usage_meter
 
             return json.dumps(usage_meter.summary(args.get("period", "today")))
+        if name == "answers_place":
+            place = {"top right": "corner"}.get(
+                args.get("place", ""), args.get("place")
+            )
+            if place not in ("corner", "top", "center", "bottom", "off"):
+                return "Say where: top right, top, center, bottom or off."
+            _CAPTION.update(at=time.time(), place=place)
+            return "Moved." if place != "off" else "Answers are no longer shown."
         if name == "my_permissions":
             parts = permissions.sections()
             return parts.get(str(args.get("topic", ""))) or (
@@ -1215,6 +1244,7 @@ _FILLER = re.compile(
     re.I,
 )
 _N = r"(\d{1,3})\s*(%|percent)?"
+_CAPTION = {"at": 0.0, "place": ""}  # where you asked the answers to be shown
 _RESTART = {"at": 0.0}  # the desktop app restarts (and reloads code) when this moves
 
 
@@ -1240,6 +1270,7 @@ _PC_TASK = re.compile(
     r"play|pause|skip|next|previous|like|follow|sort|search|switch|minimi[sz]e|maximi[sz]e)\b",
     re.I,
 )
+_PC_TASK = _Either(_PC_TASK, lang.PC_TASK_INTL)
 _ANNOUNCED = re.compile(
     r"\b(let me|i'?ll|i will|i'?m going to|i am going to|i'?m on it)\b|"
     r"\b(opening|clicking|going|navigating|searching|typing|pressing|scrolling|launching|"
@@ -1517,7 +1548,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
         ),
         lambda m: (
             "desktop_keys",
-            {"keys": "page" + m.group(3).lower(), "app": "Edge"},
+            {"keys": "page" + m.group(3).lower(), "app": _browser()},
         ),
     ),
     (
@@ -1528,7 +1559,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
                 "keys": "ctrl+tab"
                 if m.group(4).lower() == "next"
                 else "ctrl+shift+tab",
-                "app": "Edge",
+                "app": _browser(),
             },
         ),
     ),
@@ -1540,7 +1571,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
                 "keys": "alt+left"
                 if (m.group(1) or m.group(3)).lower() in ("back", "previous")
                 else "alt+right",
-                "app": "Edge",
+                "app": _browser(),
             },
         ),
     ),
@@ -1742,6 +1773,19 @@ _OWN_PAGE = re.compile(
 )
 
 
+def _browser(*said: str) -> str:
+    """The browser you mean: the one you named last, else the one you used last. Found
+    live: it always read Edge first, and with Chrome open every request cost a round."""
+    for text in said:
+        if m := re.search(r"\b(edge|chrome|firefox|brave)\b", text, re.I):
+            return m[1].capitalize()
+    if sys.platform != "win32":
+        return "Edge"
+    from ultron.server import desktop_control
+
+    return desktop_control.browser_in_use() or "Edge"
+
+
 def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
     """Live data for the user's question (their open web page, weather or web search), or None."""
     ask = _ASK.sub("", said.strip())
@@ -1758,6 +1802,7 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
         and not _PC_TASK.search(ask)
         and _PC_TASK.search(recent)
         and len(ask.split()) <= 6
+        and re.search(r"[a-z]{4,}", ask, re.I)  # else nothing to find on the page
         and not _QUESTION.match(ask)
     )
     implied = not about_page and (_PC_TASK.search(ask) or follow_up)
@@ -1767,7 +1812,7 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
         and not _ULTRON_BROWSER.search(ask)
         and not _LAUNCH_BROWSER.fullmatch(ask.strip(" .!?"))
     ):
-        app = "Chrome" if re.search(r"\bchrome\b", ask + recent, re.I) else "Edge"
+        app = _browser(ask, recent)
         page = _run_tool(conv, "desktop_elements", {"app": app, "peek": True}, said)
         named = re.findall(r"[a-z]{4,}", ask.lower())
         if not (implied and "can't see a window" in page) and not (
@@ -2300,7 +2345,7 @@ def _work(
                 # not offered this turn: a small model invents the call anyway
                 result = (
                     "Not available: the user didn't ask for Ultron's browser. Use desktop_elements "
-                    "and desktop_click with app 'Edge' on the page the user has open."
+                    f"and desktop_click with app '{_browser()}' on the page the user has open."
                 )
             elif stalled >= 2 and fn.get("name", "") in {
                 "desktop_click",
@@ -3222,6 +3267,8 @@ def ultron_events(
         "hud_talk": _time.time() - assistant_tools._HUD_TALK["at"] < 150,
         "look": sentinel_mode.look(),
         "restart_at": _RESTART["at"],
+        "caption_at": _CAPTION["at"],
+        "caption": _CAPTION["place"],
         "voice_setup_at": _VOICE_SETUP["at"],
         "vision_at": _VISION["at"],
         "vision_on": _VISION["on"],
@@ -3308,6 +3355,7 @@ if __name__ == "__main__":  # quick self-check of the confirmation rules
         "double": False,
     }
     # Instant commands: routing only (tools are stubbed, nothing really runs).
+    _browser = lambda *said: "Edge"  # noqa: E731 - whatever is open on this PC
     _run_tool = lambda conv, name, args, said="": (  # noqa: E731
         f"{name} {json.dumps(args, sort_keys=True)}"
     )

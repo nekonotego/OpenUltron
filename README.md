@@ -64,7 +64,7 @@ Keys work for Claude, OpenAI, Gemini, DeepSeek, GLM, Kimi, Qwen, MiniMax, Grok, 
 | | |
 |---|---|
 | **Info bar** | Beside the orb on your desktop: what it does now, which step, how long. Red: working. Amber: waiting for your yes. Green: done. It never takes the keyboard or blocks a click, and never shows what is typed |
-| **Answers on the screen** | With Ultron's window closed: what it heard you say and what it answers, in the middle of the screen, at the top, at the bottom, or off (tray menu) |
+| **Answers on the screen** | With Ultron's window closed: what it heard you say and what it answers, at the top right, in the middle, at the top, at the bottom, or off (tray menu, or just ask) |
 | **First-run guide** | Choose an AI, how to talk, what it can do, your voice. No manual needed |
 | **AI panel** | Sign in, paste a key, list the models, test it, in one place. A saved key is never shown again |
 | **Voice panel** | Ultron's voice, any Edge voice, ElevenLabs or your own server, with a test button |

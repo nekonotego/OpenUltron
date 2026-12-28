@@ -322,5 +322,19 @@ if not found or "Opened" not in str(
 ):
     FAILED.append("open an app from Start")
 
+# Which browser do you mean? The one used last, also when Notepad covers both.
+seen = [d.browser_in_use()]
+CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+subprocess.Popen(
+    [CHROME, "--no-first-run", "--no-default-browser-check", "about:blank"]
+)
+time.sleep(8)
+seen.append(d.browser_in_use())
+d.focus(pad)
+seen.append(d.browser_in_use())
+print("browser in use:", seen)
+if seen != ["Edge", "Chrome", "Chrome"]:
+    FAILED.append("the browser used last")
+
 print(f"\n{len(FAILED)} failed: {FAILED}" if FAILED else "\nall passed")
 sys.exit(bool(FAILED))

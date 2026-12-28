@@ -80,7 +80,7 @@ TOOLS = [
             "description": (
                 "Open a website in the USER'S OWN everyday browser (Edge/Chrome, where they are signed in), or search "
                 "Google when given plain words. To read or click on that page afterwards, use desktop_elements and "
-                "desktop_click with app 'Edge' (or 'Chrome'). Never call this again for a site already open."
+                "desktop_click with the browser's name as app. Never call this again for a site already open."
             ),
             "parameters": {
                 "type": "object",
@@ -391,7 +391,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         ):  # no duplicate tabs
             return (
                 f"{host} is already open in the user's browser. Use desktop_elements and "
-                "desktop_click with app 'Edge' to read or click on it."
+                "desktop_click with that browser's name as app to read or click on it."
             )
         if (
             base.split(".")[0] in said.lower()

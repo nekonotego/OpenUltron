@@ -32,7 +32,11 @@ time.sleep(4)
 front = u32.GetForegroundWindow()
 
 app = SimpleNamespace(
-    s={"widget": True}, state="idle", done=False, pilot="", activity={}
+    s={"widget": True, "caption": "center"},
+    state="idle",
+    done=False,
+    pilot="",
+    activity={},
 )
 app.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
 app.toggle_widget = lambda: None
