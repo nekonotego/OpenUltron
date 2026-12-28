@@ -49,3 +49,36 @@ def test_moving_the_answer_box_is_a_setting():
     assert b._CAPTION["place"] == "corner" and b._CAPTION["at"] > before
     assert "Say where" in b._run_tool_raw("t", "answers_place", {"place": "moon"})
     assert b._CAPTION["place"] == "corner"
+
+
+def test_the_box_really_moves_when_you_ask(monkeypatch, tmp_path):
+    """From your words to the desktop app: the server's answer reaches the setting,
+    is kept for the next start, and isn't applied again and again."""
+    import json
+    from types import SimpleNamespace as NS
+
+    from ultron import ultron_desktop as ud
+
+    monkeypatch.setattr(ud, "SETTINGS", tmp_path / "desktop.json")
+    app = ud.UltronApp.__new__(ud.UltronApp)
+    app.s, app.icon, app.mouth = ud.load_settings(), None, None
+    assert app.s["caption"] == "corner"  # where it is without asking
+    app.hud_talk, app.state, app.started, app.moved = False, "idle", 1e12, 0.0
+    b._run_tool_raw("t", "answers_place", {"place": "bottom"})
+    said = {"caption_at": b._CAPTION["at"], "caption": b._CAPTION["place"]}
+    monkeypatch.setattr(ud.httpx, "get", lambda *a, **k: NS(json=lambda: said))
+    monkeypatch.setattr(ud, "float_hud", lambda on: None)
+    turns = []
+
+    def rest(_secs):
+        turns.append(app.s["caption"])
+        if len(turns) == 1:
+            app.s["caption"] = "top"  # you chose another in the tray meanwhile
+        if len(turns) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(ud.time, "sleep", rest)
+    with pytest.raises(KeyboardInterrupt):
+        app._events()
+    assert turns == ["bottom", "top"]
+    assert json.loads(ud.SETTINGS.read_text())["caption"] == "bottom"
