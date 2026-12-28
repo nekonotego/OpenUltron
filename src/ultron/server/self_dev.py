@@ -1,48 +1,41 @@
-"""Self-dev (experimental, phase 0): Ultron changes its own code when you ask.
+"""Self-dev: Ultron changes its own code when you ask.
 
-You ask for a feature; a planner model reads the code and writes a short plan;
-Ultron reads it to you and waits. Only your own "go" starts the coding. A coder
-model then works in a separate git worktree on its own branch (never the running
-copy), following AGENTS.md. Ultron runs its own checks (protected files, ruff, the
-tests it touched), commits on that branch and tells you what happened. Phase 0
-never pushes or merges.
+You ask for something; it reads its code and tells you a short plan with the cost so far;
+only your own "go" starts the coding, in a copy (ultron.self_change), never in the
+running files. Ultron then checks the result itself, a second look reviews it, and only
+your own "apply" puts it in place. "Undo" takes it back, and a change that keeps Ultron
+from starting is taken back by itself.
 
-The agent is Claude Code run headless against OmniRoute (Anthropic-format endpoint),
-in its own config folder, so it never sees the user's Claude login or settings.
-ponytail: one job at a time; a queue when anyone needs two.
-"""
+The work is done by Claude Code (inside the claude-agent-sdk package Setup installs) with
+your own Claude key, in its own config folder. It gets no shell and no web: it reads and
+edits the copy, nothing else. One job at a time."""
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from ultron.core.paths import get_config_dir
+from ultron import lang, llm, self_change
 from ultron.core.utils import open_path
+from ultron.self_change import HOME, REPO
 
-REPO = Path(__file__).resolve().parents[3]
-HOME = get_config_dir() / "self-dev"
-PLANNER = os.environ.get("ULTRON_DEV_PLANNER", "nvidia/moonshotai/kimi-k3.1-pro")
-CODER = os.environ.get("ULTRON_DEV_CODER", "nvidia/minimaxai/minimax-m3.1-flash")
+BUDGET = 0.50  # US dollars one job may cost, all its steps together
 OMNIROUTE = os.environ.get("ULTRON_DEV_GATEWAY", "http://127.0.0.1:20128")
-# The real binary, not the npm .cmd shim: a request passed through cmd.exe could inject.
-CLAUDE = os.environ.get("ULTRON_DEV_CLAUDE") or str(
-    Path(os.environ.get("APPDATA", ""))
-    / "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
-)
-# The agent may never change its own rules, the checks, CI, licences or lockfiles.
-PROTECTED = re.compile(
-    r"^(AGENTS\.md|scripts/regress\.py|\.github/|src/ultron/server/self_dev\.py"
-    r"|LICENSE|NOTICE|uv\.lock|.*package-lock\.json|.*\.env)"
-)
+_NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # Only the user's own words can approve: a model or a web page can't say "go" for them.
 _GO = re.compile(r"\b(go|go ahead|yes|approve[d]?|proceed|do it|start coding)\b", re.I)
+_APPLY = re.compile(r"\b(apply|merge|install|yes)\b", re.I)
+_NOT = re.compile(
+    r"\b(no|not|don'?t|stop|wait|later)\b|不|别|別|先等|待って|ない|まだ", re.I
+)
 
 TOOLS = [
     {
@@ -50,16 +43,15 @@ TOOLS = [
         "function": {
             "name": "self_dev",
             "description": (
-                "Change Ultron's own code (experimental). action=start with the "
-                "feature the user wants in Ultron itself: plans it, reads it out. "
-                "action=go only when the user just approved that plan. action=status "
-                "for progress of coding or self test, action=stop to cancel, "
-                "action=test "
-                "to run my regression checks on myself, action=report opens the last "
-                "self-test report, action=list says what the self test checks, "
-                "action=syscheck scores the PC and Ultron's health, "
-                "action=apply merges a "
-                "finished change into the running code (only when the user says apply)."
+                "Change Ultron's own code. Not for settings (answers_place, the voice, the "
+                "microphone). action=start with the feature or fix the user wants in "
+                "Ultron itself: plans it, then tells the plan. action=go only when the "
+                "user just approved that plan. action=apply puts a finished change into "
+                "the running code (only when the user says apply). action=undo takes the "
+                "last applied change back. action=status for progress, action=stop to "
+                "cancel, action=test to run my regression checks on myself, "
+                "action=report opens the last self-test report, action=list says what "
+                "the self test checks, action=syscheck scores the PC and Ultron's health."
             ),
             "parameters": {
                 "type": "object",
@@ -69,14 +61,15 @@ TOOLS = [
                         "enum": [
                             "start",
                             "go",
+                            "note",
+                            "apply",
+                            "undo",
                             "status",
                             "stop",
                             "test",
                             "report",
                             "list",
                             "syscheck",
-                            "apply",
-                            "note",
                         ],
                     },
                     "request": {"type": "string"},
@@ -87,23 +80,27 @@ TOOLS = [
     },
 ]
 NAMES = {"self_dev"}
-REVIEWER = os.environ.get("ULTRON_DEV_REVIEWER", PLANNER)
-SKILLS = Path.home() / ".claude" / "skills"  # the user's ponytail / Karpathy skills
-
-
-def _rules(*skills: str) -> str:
-    """AGENTS.md plus the named skills, when this machine has them."""
-    parts = [(REPO / "AGENTS.md").read_text(encoding="utf-8")]
-    for name in skills:
-        f = SKILLS / name / "SKILL.md"
-        if f.exists():
-            parts.append(f.read_text(encoding="utf-8"))
-    return "\n\n".join(parts)
-
+RULES = """You work on Ultron, a voice and desktop assistant for Windows (Python in
+src/ultron, its window in frontend/src). The desktop app is ultron_desktop.py (orb, tray,
+microphone, captions in caption.py, the bar in activity_bar.py); the server's brain and
+tools are in server/. You have a copy of the code; nothing you do reaches the running one.
+- The smallest change that fully does what was asked. No extra options, no rewrites, no
+  tidying beside it. Match the code around it.
+- Text the user sees or hears: Chinese, Japanese, Spanish and English (see lang.py).
+- Never weaken a confirmation, a refusal, a password or privacy rule.
+- No new packages. Windows calls go through ctypes, as the code already does.
+- You have no shell: Ultron runs the checks and tells you what failed."""
+_NAMES = {
+    "zh": "Simplified Chinese",
+    "ja": "Japanese",
+    "es": "Spanish",
+    "en": "English",
+}
 
 _job: dict[str, Any] = {}
 _lock = threading.Lock()
 _SAVED = HOME / "job.json"  # a job waiting on the user survives "restart yourself"
+_BUSY = ("planning", "awaiting_go", "coding", "reviewing", "checking")
 
 
 def _save() -> None:
@@ -121,249 +118,301 @@ def _load() -> None:
         _job.update(saved, dir=Path(saved["dir"]))  # mid-run jobs died with the restart
 
 
-def _say(text: str) -> None:
+def _say(key: str, what: str) -> None:
     from ultron.server import assistant_tools
 
     _save()  # every milestone is spoken, so every milestone is saved
+    text = lang.SELF_DEV[key][_job["lang"]].format(
+        what, f"{_job['cost']:.2f}", f"{BUDGET:.2f}"
+    )
     assistant_tools.push_event("selfdev", text)
 
 
-def _git(*args: str, cwd: Path = REPO) -> str:
-    out = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8"
-    )
-    if out.returncode:
-        raise RuntimeError(out.stderr.strip()[:300])
-    return out.stdout
+def _language(said: str) -> str:
+    if code := lang.fixed_reply():
+        return code if code in _NAMES else "en"
+    if re.search(r"[\u3040-\u30ff]", said):
+        return "ja"
+    if re.search(r"[\u4e00-\u9fff]", said):
+        return "zh"
+    return "es" if lang.primary() == "es" else "en"
+
+
+def _engine() -> Path | None:
+    try:
+        import claude_agent_sdk
+    except ImportError:
+        return None
+    exe = "claude.exe" if sys.platform == "win32" else "claude"
+    path = Path(claude_agent_sdk.__file__).parent / "_bundled" / exe
+    return path if path.is_file() else None
+
+
+def _missing() -> str:
+    """What this PC lacks for it, as a sentence for the user; "" when all is there."""
+    now = llm.choice()
+    if now["provider"] != "claude" or not llm.key_of("claude"):
+        return (
+            "I can only change my own code with Claude: choose Claude and paste its key "
+            "in Settings, under which AI to use."
+        )
+    if _engine() is None:
+        return (
+            "The part that writes code isn't installed yet: double-click Setup "
+            "Ultron.cmd once, then start me again."
+        )
+    return ""
 
 
 def _kill(proc: subprocess.Popen) -> None:
-    """End the agent and everything it started (a test run it left behind, say)."""
-    if proc.poll() is None:
+    """End the agent and everything it started."""
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
         subprocess.run(
-            ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+            creationflags=_NOWIN,
         )
+    else:
+        proc.kill()
 
 
-def _claude(
-    prompt: str, model: str, tools: str, allowed: str, timeout: int, rules: str
-) -> str:
-    """One headless Claude Code run inside the job's worktree, on an OmniRoute model."""
-    wt = _job["dir"]
+def _claude(prompt: str, edit: bool, timeout: int) -> str:
+    """One run of Claude Code in the copy; what it costs is added to the job."""
+    left = BUDGET - _job["cost"]
+    if left < 0.01:
+        raise RuntimeError("the budget for one change is used up.")
     env = {
-        **os.environ,
-        "ANTHROPIC_BASE_URL": OMNIROUTE,
-        "ANTHROPIC_AUTH_TOKEN": "omniroute",
-        "ANTHROPIC_MODEL": model,
-        "ANTHROPIC_SMALL_FAST_MODEL": model,
-        "CLAUDE_CONFIG_DIR": str(HOME / "claude-config"),
-        "DISABLE_TELEMETRY": "1",
-        "PYTHONPATH": str(
-            wt / "src"
-        ),  # tests import this checkout, not the running one
+        k: v
+        for k, v in os.environ.items()  # it never sees the user's other secrets
+        if not k.upper().endswith(("_KEY", "_TOKEN", "_PASSWORD", "_SECRET"))
+        and not k.startswith(("ANTHROPIC_", "CLAUDE"))
     }
-    for k in [k for k in env if k.endswith(("_API_KEY", "_TOKEN", "_PASSWORD"))]:
-        if k != "ANTHROPIC_AUTH_TOKEN":
-            env.pop(k)  # the agent never sees the user's secrets
-    # Fixed argv, no shell: the prompt is one argument, never parsed by a shell.
+    env |= {
+        "ANTHROPIC_API_KEY": llm.key_of("claude"),
+        "ANTHROPIC_BASE_URL": llm.base_of("claude").removesuffix("/v1"),
+        "CLAUDE_CONFIG_DIR": str(HOME / "claude-config"),
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    }
+    model = llm.choice()["model"] or llm.PROVIDERS["claude"].model
+    # Fixed argv, no shell; the prompt goes in by stdin. No folder but the copy: outside
+    # it even reading needs a permission that nobody is there to give.
     proc = subprocess.Popen(  # nosemgrep
         [  # nosemgrep
-            CLAUDE,
+            str(_engine()),
             "-p",
-            prompt,
+            "--model",
+            model,
             "--append-system-prompt",
-            rules,
+            RULES,
             "--permission-mode",
-            "acceptEdits",
+            "acceptEdits" if edit else "default",
             "--tools",
-            tools,
-            "--allowedTools",
-            allowed,
+            "Read,Grep,Glob,Edit,Write" if edit else "Read,Grep,Glob",
             "--max-turns",
-            "40",  # a cheap model can loop: cap it
+            "40",
+            "--max-budget-usd",
+            f"{left:.2f}",
+            "--output-format",
+            "json",
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--no-session-persistence",
         ],
-        cwd=wt,
+        cwd=_job["dir"],
         env=env,
-        stdin=subprocess.DEVNULL,  # else it waits 3 s for piped input
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,  # gateway/model warnings must not be read aloud
+        stderr=subprocess.DEVNULL,
         text=True,
         encoding="utf-8",
+        creationflags=_NOWIN,
     )
     _job["proc"] = proc
     try:
-        out, _ = proc.communicate(timeout=timeout)
+        out, _ = proc.communicate(prompt, timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill(proc)
-        raise RuntimeError(f"the agent ran past {timeout // 60} minutes") from None
+        raise RuntimeError(f"it took longer than {timeout // 60} minutes.") from None
     if _job.get("state") == "stopped":
         raise RuntimeError("stopped")
-    return out.strip()
+    try:
+        got = json.loads(out)
+    except ValueError:
+        raise RuntimeError("the part that writes code gave no answer.") from None
+    _job["cost"] += float(got.get("total_cost_usd") or 0)
+    if got.get("is_error") or got.get("subtype") != "success":
+        why = str(got.get("result") or got.get("subtype") or "unknown error")
+        raise RuntimeError(why[:200])
+    return str(got.get("result") or "").strip()
 
 
-def _checks(wt: Path) -> tuple[bool, list[str]]:
-    """Ultron's own gate: it never takes the agent's word that the change is fine."""
-    changed = [
-        line[3:].strip().strip('"')
-        for line in _git("status", "--porcelain", "-uall", cwd=wt).splitlines()
-    ]
-    notes, ok = [f"Changed: {', '.join(changed) or 'nothing'}."], bool(changed)
-    bad = [f for f in changed if PROTECTED.match(f)]
-    if bad:
-        return False, notes + [f"Refused: it touched protected files {bad}."]
-    py = [f for f in changed if f.endswith(".py") and (wt / f).exists()]
-    py_exe = str(REPO / ".venv" / "Scripts" / "python.exe")
-    if py:
-        for cmd in (["check"], ["format", "--check"]):
-            r = subprocess.run(
-                ["uvx", "ruff", *cmd, *py], cwd=wt, capture_output=True, text=True
-            )
-            ok &= r.returncode == 0
-            notes.append(f"ruff {cmd[0]}: {'pass' if not r.returncode else 'FAIL'}")
+def _run_check(cmd: list[str], cwd: Path) -> str:
+    """ "" when it passes, else the end of what it printed."""
+    env = {**os.environ, "PYTHONPATH": str(_job["dir"] / "src"), "PYTHONUTF8": "1"}
+    env["OPENJARVIS_HOME"] = str(HOME / "check-home")  # never your settings or keys
+    r = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=600,
+        creationflags=_NOWIN,
+    )
+    return "" if r.returncode == 0 else (r.stdout + r.stderr)[-3000:] or "failed"
+
+
+_STARTS = (
+    "import ultron.ultron_desktop, ultron.caption, ultron.activity_bar\n"
+    "from ultron.server import ultron_brain as b\n"
+    "assert b._tools(True) and b._guard_prompt()"
+)
+
+
+def _checks(work: Path) -> str:
+    """Ultron's own gate: it never takes the agent's word that the change is fine.
+    Returns what is wrong, or ""."""
+    files = self_change.changed(work)
+    if not files:
+        return "Nothing was changed."
+    if bad := self_change.refused(files):
+        return f"These files may not be changed: {', '.join(bad)}. Put them back."
+    py = [f for f in files if f.endswith(".py") and (work / f).is_file()]
+    if py and (out := _run_check([sys.executable, "-m", "py_compile", *py], work)):
+        return out
+    if py and (out := _run_check([sys.executable, "-c", _STARTS], work)):
+        return f"Ultron would not start any more:\n{out}"
     tests = [f for f in py if f.startswith("tests/")]
-    if tests:
-        r = subprocess.run(
-            [py_exe, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests],
-            cwd=wt,
-            capture_output=True,
-            text=True,
-            env={**os.environ, "PYTHONPATH": str(wt / "src")},
-        )
-        ok &= r.returncode == 0
-        tail = (r.stdout.strip().splitlines() or ["?"])[-1]
-        notes.append(f"tests: {tail}")
+    pytest = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    if tests and (out := _run_check([*pytest, *tests], work)):
+        return out
+    if any(f.startswith("frontend/") for f in files):
+        return _window_check(work)
+    return ""
+
+
+def _window_check(work: Path) -> str:
+    """The types of Ultron's window, with the packages of the running copy lent to it."""
+    real, lent = REPO / "frontend/node_modules", work / "frontend/node_modules"
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(real), str(lent))  # needs no admin rights
     else:
-        notes.append("No test was added or changed.")
-    if any(f.startswith("frontend/") for f in changed):
-        notes.append("Frontend files changed: not type-checked in phase 0.")
-    return ok, notes
+        lent.symlink_to(real)
+    try:
+        tsc = real / "typescript/bin/tsc"
+        return _run_check(["node", str(tsc), "--noEmit"], work / "frontend")
+    finally:
+        (lent.rmdir if sys.platform == "win32" else lent.unlink)()  # only the link
+
+
+def _diff(work: Path) -> str:
+    out: list[str] = []
+    for f in self_change.changed(work):
+        old, new = (
+            p.read_text(encoding="utf-8").splitlines(keepends=True)
+            if p.is_file()
+            else []
+            for p in (REPO / f, work / f)
+        )
+        out += difflib.unified_diff(old, new, f"a/{f}", f"b/{f}")
+    return "".join(out)[:60000]
 
 
 def _plan() -> None:
-    _job["plan"] = _claude(
-        "Plan this change to Ultron (this repository), do not edit anything: "
-        f"{_job['request']}\n\nRead the relevant code first. Reply with at most 6 "
-        "short plain-English steps naming the files, then one line with the main risk. "
-        "No code blocks: this is read aloud.",
-        PLANNER,
-        tools="Read,Grep,Glob",
-        allowed="Read,Grep,Glob",
+    self_change.copy_to(_job["dir"])
+    plan = _claude(
+        f"Plan this change to Ultron, don't edit anything: {_job['request']}\n\n"
+        "Read the code concerned first. If Ultron can already do it (a setting, a word "
+        "to say), say so instead. Reply in at most 4 short sentences in "
+        f"{_NAMES[_job['lang']]}, for someone who doesn't program: what will be "
+        "different, and the main risk. No code and no file names: it is read aloud.",
+        edit=False,
         timeout=600,
-        rules=_rules("karpathy-guidelines", "ponytail"),
     )
-    _job["state"] = "awaiting_go"
-    plan = _job["plan"][:900]
-    plan = plan[: plan.rfind(".") + 1] or plan  # end on a whole sentence
-    _say(f"Here's my plan. {plan} Say go to build it, or stop.")
-
-
-def _review(wt: Path) -> str:
-    """A second model reviews the diff: bugs, security, over-engineering."""
-    _git("add", "-N", ".", cwd=wt)  # new files show up in the diff
-    diff = _git("diff", cwd=wt)[:30000]
-    return _claude(
-        f"Review this change to Ultron. The request was: {_job['request']}\n\n"
-        "Check it for bugs, security problems (AGENTS.md) and over-engineering "
-        "(ponytail-review). Read the code around it if you need to. Reply with "
-        "APPROVE on the first line if it is ready, otherwise CHANGES on the first "
-        f"line, then at most 5 numbered fixes.\n\n{diff}",
-        REVIEWER,
-        tools="Read,Grep,Glob",
-        allowed="Read,Grep,Glob",
-        timeout=900,
-        rules=_rules("karpathy-guidelines", "ponytail", "ponytail-review"),
-    )
+    _job.update(plan=plan, state="awaiting_go")
+    _say("plan", plan[:700])
 
 
 def _build() -> None:
-    wt = _job["dir"]
-    py_exe = (REPO / ".venv" / "Scripts" / "python.exe").as_posix()
-    task = f"Implement this change: {_job['request']}\n\nAgreed plan:\n{_job['plan']}"
-    for round_ in range(2):  # code, review, one round of fixes, review again
+    work = _job["dir"]
+    task = f"Make this change: {_job['request']}\n\nAgreed plan:\n{_job['plan']}"
+    ask = "Add one small test for it as tests/test_<name>.py if it can be tested there."
+    wrong = ""
+    for _ in range(
+        3
+    ):  # write, then twice put right what the checks or the review found
         _job["state"] = "coding"
-        _job["agent"] = _claude(
-            f"{task}\n\nAdd or update one small test as tests/test_<name>.py. Run "
-            f"it with: {py_exe} -m pytest -q -p no:cacheprovider <test file> "
-            "(PYTHONPATH already points here; never edit sys.path). Run only that "
-            "test file, never the whole suite: Ultron runs the rest of the checks "
-            "itself. Finish with a 3-line summary.",
-            CODER,
-            tools="Read,Edit,Write,Grep,Glob,Bash",
-            allowed=(
-                "Read,Edit,Write,Grep,Glob,Bash(uvx ruff:*),"
-                f"Bash({py_exe} -m pytest -q -p no:cacheprovider tests/test_:*)"
-            ),
-            timeout=1500,
-            rules=_rules("karpathy-guidelines", "ponytail"),
-        )
-        _job["state"] = "reviewing"
-        _job["review"] = _review(wt)
-        if _job["review"].lstrip().upper().startswith("APPROVE") or round_:
-            break
+        _claude(f"{task}\n\n{ask}", edit=True, timeout=1500)
+        _job["state"] = "checking"
+        wrong = _checks(work)
+        if not wrong:
+            _job["state"] = "reviewing"
+            verdict = _claude(
+                f"Review this change to Ultron. Asked for: {_job['request']}\n\nLook "
+                "for bugs, weakened safety, and anything that wasn't asked for. Read "
+                "the code around it. Begin with APPROVE if it can be used, otherwise with "
+                f"CHANGES and at most 5 fixes that are really needed.\n\n{_diff(work)}",
+                edit=False,
+                timeout=900,
+            )
+            if verdict.upper().lstrip("*# ").startswith("APPROVE"):
+                _job.update(state="done", files=self_change.changed(work))
+                _say("done", ", ".join(Path(f).name for f in _job["files"]))
+                return
+            wrong = verdict
         task = (
-            "A reviewer asked for these fixes to your change (already in the working "
-            f"tree) for: {_job['request']}\n\n{_job['review']}"
+            f"Your change for “{_job['request']}” is in the files. Put right:\n{wrong}"
         )
-    approved = _job["review"].lstrip().upper().startswith("APPROVE")
-    _job["state"] = "checking"
-    ok, notes = _checks(wt)
-    notes.append("Reviewer approved." if approved else "Reviewer still wants changes.")
-    _job["checks"] = notes
-    if ok:
-        _git("add", "-A", cwd=wt)
-        _git("commit", "-qm", f"Self-dev: {_job['request'][:60]}", cwd=wt)
-    _job["state"] = "done" if ok and approved else "failed"
-    _say(
-        f"{'Done' if ok and approved else 'Finished, but it is not ready'}. "
-        f"{' '.join(notes)} It's on branch {_job['branch']}, not pushed."
-    )
+    raise RuntimeError(wrong.strip().splitlines()[-1][:200])
 
 
-def _run(step) -> None:
+def _run(step) -> None:  # noqa: ANN001
     try:
         step()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - whatever it was, you must hear of it
         if _job.get("state") != "stopped":
-            _job["state"] = "failed"
-            _job["error"] = str(exc)
-            _say(f"Self-dev stopped: {exc}")
+            _job.update(state="failed", error=str(exc))
+            _say("failed", str(exc))
 
 
-def start(request: str) -> str:
+def start(request: str, said: str = "") -> str:
+    if why := _missing():
+        return why
     with _lock:
-        if _job.get("state") in (
-            "planning",
-            "awaiting_go",
-            "coding",
-            "reviewing",
-            "checking",
-        ):
+        if _job.get("state") in _BUSY:
             return "I'm already working on one change. Ask for its status, or stop it."
         jid = time.strftime("%Y%m%d-%H%M%S")
-        slug = re.sub(r"[^a-z0-9]+", "-", request.lower())[:30].strip("-") or "change"
-        wt = HOME / "jobs" / jid
-        branch = f"ultron-self/{slug}-{jid}"
-        wt.parent.mkdir(parents=True, exist_ok=True)
-        _git("worktree", "add", "-q", "-b", branch, str(wt), "HEAD")
         _job.clear()
         _job.update(
             id=jid,
-            request=request,
-            dir=wt,
-            branch=branch,
+            request=f"{request} (the user's own words: {said})" if said else request,
+            dir=HOME / "jobs" / jid,
+            lang=_language(said or request),
             state="planning",
+            cost=0.0,
             at=time.time(),
         )
     threading.Thread(target=_run, args=(_plan,), daemon=True, name="self-dev").start()
-    return "Planning that change now; I'll read you the plan in a minute or two."
+    return (
+        "I'm reading my code and will tell the plan in a minute or two. This uses the "
+        f"user's Claude key, at most ${BUDGET:.2f} for the whole change; nothing is "
+        "written before they say go."
+    )
 
 
 def go(said: str) -> str:
     if _job.get("state") != "awaiting_go":
         return "There's no plan waiting for approval."
-    from ultron import lang
-
-    if not (_GO.search(said or "") or re.search(lang.GO_INTL, said or "", re.I)):
+    if _NOT.search(said) or not (
+        _GO.search(said) or re.search(lang.GO_INTL, said, re.I)
+    ):
         return "I need you to say go yourself before I change my code."
     _job["state"] = "coding"
     _save()
@@ -380,37 +429,39 @@ def note(text: str) -> str:
 
 
 def apply(said: str) -> str:
-    """Merge a finished, checked job into the running code: only on the user's word."""
+    """Put a finished, checked change into the running code: only on the user's word."""
     if _job.get("state") != "done":
         return "There's no finished change to apply."
-    from ultron import lang
-
-    if not (
-        re.search(r"\b(apply|merge|install|yes)\b", said or "", re.I)
-        or re.search(lang.APPLY_INTL, said or "", re.I)
+    if _NOT.search(said) or not (
+        _APPLY.search(said) or re.search(lang.APPLY_INTL, said, re.I)
     ):
         return "I need you to say apply it yourself before I change my running code."
-    if _git("status", "--porcelain", "--untracked-files=no").strip():
-        return "My running code has uncommitted changes, so I won't merge over them."
-    _git(
-        "merge",
-        "--no-ff",
-        "-qm",
-        f"Apply self-dev: {_job['request'][:60]}",
-        _job["branch"],
-    )
+    try:
+        self_change.put_in_place(_job["dir"], _job["request"])
+    except RuntimeError as exc:
+        return f"Not applied: {exc}."
     _job["state"] = "applied"
     _save()
-    return "Applied to my running code. Say restart yourself to load it."
+    return "Applied to my running code. Say restart yourself to load it, or undo it."
+
+
+def undo() -> str:
+    try:
+        what = self_change.take_back()
+    except RuntimeError as exc:
+        return f"Not undone: {exc}."
+    if not what:
+        return "There's no change of mine to undo."
+    return f"Taken back: {what[:120]}. Say restart yourself to load it."
 
 
 def stop() -> str:
-    if not _job or _job.get("state") in ("done", "failed", "stopped"):
+    if _job.get("state") not in _BUSY:
         return "Nothing is running."
     _job["state"] = "stopped"
     if p := _job.get("proc"):
         _kill(p)
-    return f"Stopped. The work so far stays on branch {_job['branch']}."
+    return "Stopped. My running code was never touched."
 
 
 REPORT = HOME / "last-self-test.txt"
@@ -445,6 +496,7 @@ def selftest() -> str:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                creationflags=_NOWIN,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -637,18 +689,20 @@ def board() -> dict[str, Any]:
 
 
 def status() -> dict[str, Any]:
-    keys = ("id", "request", "state", "branch", "plan", "review", "checks", "error")
+    keys = ("id", "request", "state", "plan", "files", "cost", "error")
     return {k: _job[k] for k in keys if k in _job}
 
 
 def run(name: str, args: dict[str, Any], said: str) -> str:
     action = args.get("action")
     if action == "start":
-        return start(str(args.get("request") or said)[:500])
+        return start(str(args.get("request") or said)[:500], said[:300])
     if action == "go":
         return go(said)
     if action == "apply":
         return apply(said)
+    if action == "undo":
+        return undo()
     if action == "note":
         return note(str(args.get("request") or said))
     if action == "stop":

@@ -563,6 +563,28 @@ PC_TASK_INTL = re.compile(
     re.I,
 )
 
+# What Ultron says about a change to its own code; {0} the plan, files or reason.
+SELF_DEV = {
+    "plan": {
+        "zh": "改法是这样：{0} 到现在花了约 {1} 美元，整件事最多 {2} 美元。要写就说「开始」，不要就说「算了」。",
+        "ja": "変更の計画です。{0} ここまで約{1}ドル、全体で最大{2}ドルです。進めるなら「始めて」、やめるなら「やめて」と言ってください。",
+        "es": "Este es el plan. {0} Llevo unos {1} dólares; en total, {2} como máximo. Di «adelante» para hacerlo o «para».",
+        "en": "Here's my plan. {0} It has cost about ${1} so far, ${2} at most in all. Say go to build it, or stop.",
+    },
+    "done": {
+        "zh": "改好了，检查也通过了，一共花了约 {1} 美元。改动的文件：{0}。说「应用」就换上，再说「重启」生效。",
+        "ja": "できました。チェックも通りました。費用は約{1}ドル、変更したファイルは {0} です。「適用」と言えば入れ替え、「再起動」で有効になります。",
+        "es": "Listo y comprobado, por unos {1} dólares. Archivos: {0}. Di «aplica» para ponerlo y «reinicia» para usarlo.",
+        "en": "Done, and my checks passed, for about ${1}. Files: {0}. Say apply it, then restart yourself.",
+    },
+    "failed": {
+        "zh": "这次没改成，正在用的代码没有动。原因：{0} 花了约 {1} 美元。",
+        "ja": "うまくいきませんでした。動いているコードはそのままです。理由：{0} 費用は約{1}ドルです。",
+        "es": "No ha salido bien; mi código sigue como estaba. Motivo: {0} Costó unos {1} dólares.",
+        "en": "That didn't work out; my running code is untouched. Reason: {0} It cost about ${1}.",
+    },
+}
+
 # Approvals for Ultron's own code changes (self_dev), in every language.
 GO_INTL = r"开始|開始|可以|批准|同意|继续|繼續|做吧|动手|動手|去做|好的|是的|进行|進行|はい|お願い|進めて|始めて|やって|(?<![a-z])s[ií](?![a-z])|adelante|hazlo|aprueba|contin[uú]a|empieza"
 APPLY_INTL = r"应用|應用|合并|合併|安装|安裝|装上|裝上|適用|マージ|インストール|反映|(?<![a-z])aplica|fusiona|instala"

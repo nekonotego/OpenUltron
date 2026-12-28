@@ -1,18 +1,24 @@
+import pytest
+
+from ultron import llm, self_change
 from ultron.server import self_dev
 
 
-def test_protected_files_are_refused():
-    for f in (
-        "AGENTS.md",
-        "scripts/regress.py",
-        ".github/workflows/ci.yml",
+def test_what_a_change_may_never_touch():
+    never = (
         "src/ultron/server/self_dev.py",
+        "src/ultron/self_change.py",
+        "src/ultron/owner_lock.py",
+        "src/ultron/llm.py",
+        "src/ultron/security/ssrf.py",
         "uv.lock",
-        "frontend/package-lock.json",
-    ):
-        assert self_dev.PROTECTED.match(f), f
-    for f in ("src/ultron/ultron_voice.py", "tests/test_x.py", "frontend/src/App.tsx"):
-        assert not self_dev.PROTECTED.match(f), f
+        ".github/workflows/ci.yml",
+        "Setup Ultron.cmd",
+        "src/ultron/../../x.py/",
+    )
+    assert self_change.refused(list(never)) == list(never)
+    fine = ["src/ultron/ultron_voice.py", "tests/test_x.py", "frontend/src/App.tsx"]
+    assert self_change.refused(fine) == []
 
 
 def test_only_the_users_own_go_starts_coding(monkeypatch):
@@ -26,7 +32,7 @@ def test_only_the_users_own_go_starts_coding(monkeypatch):
     )
     self_dev._job.clear()
     assert "no plan" in self_dev.go("go").lower()
-    self_dev._job.update(state="awaiting_go", branch="b")
+    self_dev._job.update(state="awaiting_go", dir="d")
     assert "say go yourself" in self_dev.go("hmm, not sure").lower()
     assert self_dev._job["state"] == "awaiting_go" and not started
     assert "building" in self_dev.go("yes, go ahead").lower()
@@ -145,18 +151,89 @@ def test_feature_requests_for_ultron_reach_self_dev():
         assert not out or out[0] != "self_dev", said
 
 
-def test_apply_needs_a_finished_job_and_the_users_word(monkeypatch):
-    calls = []
-    monkeypatch.setattr(self_dev, "_git", lambda *a, **k: calls.append(a) or "")
+def test_apply_needs_a_finished_job_and_the_users_word(monkeypatch, tmp_path):
+    placed = []
+    monkeypatch.setattr(self_change, "put_in_place", lambda *a: placed.append(a))
+    monkeypatch.setattr(self_dev, "HOME", tmp_path)
+    monkeypatch.setattr(self_dev, "_SAVED", tmp_path / "job.json")
     self_dev._job.clear()
     assert "no finished change" in self_dev.apply("apply it")
-    self_dev._job.update(state="done", branch="ultron-self/x", request="r")
-    assert "say apply it yourself" in self_dev.apply("sounds good")
-    assert not any(c[0] == "merge" for c in calls)
-    assert "Applied" in self_dev.apply("apply it")
-    assert any(c[0] == "merge" for c in calls) and self_dev._job["state"] == "applied"
+    self_dev._job.update(state="done", dir=tmp_path, request="r")
+    for said in ("sounds good", "don't apply it yet", "先别应用", "等一下"):
+        assert "say apply it yourself" in self_dev.apply(said)
+    assert not placed
+    assert "Applied" in self_dev.apply("应用")
+    assert placed and self_dev._job["state"] == "applied"
     assert _route("apply it") == ("self_dev", {"action": "apply"})
     self_dev._job.clear()
+
+
+def test_it_says_what_is_missing_before_spending_anything(monkeypatch):
+    self_dev._job.clear()
+    monkeypatch.setattr(self_dev.threading, "Thread", lambda **k: pytest.fail("ran"))
+    monkeypatch.setattr(llm, "choice", lambda: {"provider": "ollama", "model": ""})
+    assert "choose Claude" in self_dev.start("x")
+    monkeypatch.setattr(llm, "choice", lambda: {"provider": "claude", "model": ""})
+    monkeypatch.setattr(llm, "key_of", lambda name: "k")
+    monkeypatch.setattr(self_dev, "_engine", lambda: None)
+    assert "Setup Ultron.cmd" in self_dev.start("x")
+
+
+@pytest.fixture
+def ours(monkeypatch, tmp_path):
+    """A tiny Ultron with one change made to its copy."""
+    repo, work = tmp_path / "repo", tmp_path / "work"
+    for f, text in (("src/ultron/a.py", "old"), ("tests/test_a.py", "t")):
+        (repo / f).parent.mkdir(parents=True, exist_ok=True)
+        (repo / f).write_text(text)
+    (repo / "frontend/src").mkdir(parents=True)
+    monkeypatch.setattr(self_change, "REPO", repo)
+    monkeypatch.setattr(self_change, "HOME", tmp_path)
+    monkeypatch.setattr(self_change, "APPLIED", tmp_path / "applied.json")
+    self_change.copy_to(work)
+    (work / "src/ultron/a.py").write_text("new")
+    (work / "src/ultron/b.py").write_text("added")
+    return repo, work
+
+
+def test_a_change_goes_in_and_comes_back_whole(ours):
+    repo, work = ours
+    assert self_change.put_in_place(work, "r") == ["src/ultron/a.py", "src/ultron/b.py"]
+    assert (repo / "src/ultron/a.py").read_text() == "new"
+    assert self_change.take_back() == "r" and self_change.take_back() == ""
+    assert (repo / "src/ultron/a.py").read_text() == "old"
+    assert not (repo / "src/ultron/b.py").exists()
+
+
+def test_an_update_in_between_is_never_overwritten(ours):
+    repo, work = ours
+    (repo / "src/ultron/a.py").write_text("updated")
+    with pytest.raises(RuntimeError, match="updated since"):
+        self_change.put_in_place(work, "r")
+    assert not (repo / "src/ultron/b.py").exists()  # nothing half done
+    (repo / "src/ultron/a.py").write_text("old")
+    self_change.put_in_place(work, "r")
+    (repo / "src/ultron/a.py").write_text("updated later")
+    with pytest.raises(RuntimeError, match="changed again"):
+        self_change.take_back()
+    assert (repo / "src/ultron/a.py").read_text() == "updated later"
+
+
+def test_a_change_that_keeps_ultron_from_starting_is_taken_back(ours, monkeypatch):
+    from ultron import ultron_desktop as ud
+
+    repo, work = ours
+    self_change.put_in_place(work, "r")
+    seen, codes = [], [3, 1, 0]  # restarted to load it; crashes; runs as before
+
+    def call(cmd):
+        seen.append((repo / "src/ultron/a.py").read_text())
+        return codes[len(seen) - 1]
+
+    monkeypatch.setattr(ud.subprocess, "call", call)
+    monkeypatch.setattr(ud.time, "sleep", lambda s: None)
+    ud.watchdog()
+    assert seen == ["new", "new", "old"]
 
 
 def test_server_drops_ultrons_own_voice_from_either_app():
@@ -194,7 +271,7 @@ def test_a_waiting_job_survives_a_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(self_dev, "HOME", tmp_path)
     monkeypatch.setattr(self_dev, "_SAVED", tmp_path / "job.json")
     self_dev._job.clear()
-    self_dev._job.update(state="awaiting_go", dir=tmp_path, branch="b", request="r")
+    self_dev._job.update(state="awaiting_go", dir=tmp_path, request="r")
     self_dev._save()
     self_dev._job.clear()
     self_dev._load()

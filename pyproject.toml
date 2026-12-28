@@ -189,6 +189,10 @@ ultron-desktop = [
     "livekit>=1.0",
     # Reads the words drawn in a window on this PC (server/eyes.py). Apache-2.0.
     "rapidocr>=3.10",
+    # Ultron changing its own code (server/self_dev.py): Claude Code comes inside this
+    # package, and pytest runs the tests of the change.
+    "claude-agent-sdk>=0.2.205",
+    "pytest>=8",
 ]
 # Whisper on an NVIDIA GPU on Windows: the CUDA libraries CTranslate2 loads
 # (cublas64_12.dll, cudnn64_9.dll), as pip wheels inside .venv (~1.25 GB).
@@ -337,7 +341,7 @@ select = ["E", "F", "I", "W"]
 # prompt strings, regexes and colour tables.
 "src/ultron/ultron_desktop.py" = ["E501"]
 "src/ultron/ultron_voice.py" = ["E501"]
-"src/ultron/server/{ultron_brain,assistant_tools,bugbounty,pc_control,browser_control,desktop_control,ultron_safety,app_tracker}.py" = ["E501"]
+"src/ultron/server/{ultron_brain,assistant_tools,bugbounty,pc_control,browser_control,desktop_control,ultron_safety,app_tracker,self_dev}.py" = ["E501"]
 "src/ultron/agents/ultron.py" = ["E501"]
 "src/ultron/channels/telegram.py" = ["E501"]
 "src/ultron/engine/openai_compat_engines.py" = ["E501"]

@@ -38,7 +38,7 @@ from urllib.parse import urlparse
 import httpx
 import numpy as np
 
-from ultron import addressed, dictation, lang, samples, voice_id
+from ultron import addressed, dictation, lang, samples, self_change, voice_id
 from ultron.core.paths import get_config_dir
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1155,6 +1155,7 @@ class Ears:
         on = self.app.s["listening"]  # you may have closed the microphone last time
         self.app.mouth.tell("muted" if not on else "ready" if talk else "ready_name")
         self.app.mouth.say("Ultron online.")
+        self.app.check_own_change()
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
             self.restart.clear()
@@ -2314,6 +2315,19 @@ class UltronApp:
 
         return fn
 
+    def check_own_change(self) -> None:
+        """First start after Ultron changed its own code: does the server answer? If
+        not, the change is taken back and it starts again as it was."""
+        if not self_change.unproven():
+            return
+        try:
+            httpx.get(f"{API}/health", timeout=20).raise_for_status()
+        except httpx.HTTPError:
+            log.error("Took back my own change: %s", self_change.take_back())
+            self._restart()
+        else:
+            self_change.proven()
+
     def mute(self, off: bool) -> None:
         """The microphone, from the button under the orb. What it is saying stops too."""
         self.s["listening"] = not off
@@ -2484,6 +2498,10 @@ def watchdog() -> None:
             log.warning("Restarting Ultron to get the microphone back")
             time.sleep(10)  # an unplugged mic: try again calmly, without giving up
             continue
+        # 3 is a restart you asked for, maybe just to load that change
+        if rc != 3 and self_change.unproven() and (what := self_change.take_back()):
+            # it changed its own code, and with that it doesn't even start
+            log.error("Took back my own change, it kept me from starting: %s", what)
         now = time.time()
         crashes = [t for t in crashes if now - t < 300] + [now]
         log.error("Ultron desktop exited with code %#x; restarting", rc & 0xFFFFFFFF)
