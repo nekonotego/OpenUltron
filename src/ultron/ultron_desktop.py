@@ -1820,7 +1820,9 @@ class Widget:
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open Ultron", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
+        self.yours = 0  # the window you work in: a press on the orb takes its keyboard
         for ev, fn in (
+            ("<Enter>", self._note_yours),
             ("<ButtonPress-1>", self._down),
             ("<B1-Motion>", self._drag),
             ("<ButtonRelease-1>", self._up),
@@ -1990,6 +1992,9 @@ class Widget:
         self.pill_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.pill_label.configure(image=self.pill_img)
 
+    def _note_yours(self, _e) -> None:  # noqa: ANN001
+        self.yours = ctypes.windll.user32.GetForegroundWindow()
+
     def _down(self, e):
         self.press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
 
@@ -2011,6 +2016,7 @@ class Widget:
             button = orb_buttons.hit(e.x, y, self.SIZE, self.pill_k)
             if button == "mic":
                 self.app.mute(self.app.s["listening"])
+                ctypes.windll.user32.SetForegroundWindow(self.yours)
             elif button == "type":
                 self._type_box()
             elif y < 0:
@@ -2025,7 +2031,6 @@ class Widget:
             self._close_box()
             return
         k, user32 = self.pill_k, ctypes.windll.user32
-        self.box_back = user32.GetForegroundWindow()  # your window, given back after
         self.box = box = tk.Toplevel(self.root, bg="#4a505c")
         box.overrideredirect(True)
         box.attributes("-topmost", True)
@@ -2059,7 +2064,7 @@ class Widget:
         if self.box is not None:
             self.box.destroy()
             self.box = None
-            ctypes.windll.user32.SetForegroundWindow(self.box_back)
+            ctypes.windll.user32.SetForegroundWindow(self.yours)
 
     def _row_frame(self) -> None:
         """The buttons, drawn again only when the microphone changed."""

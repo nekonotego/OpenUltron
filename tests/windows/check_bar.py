@@ -203,6 +203,7 @@ def push(button: str) -> None:
 u32.SetForegroundWindow(front)
 push("mic")
 check("mute button", app.s["listening"] is False)
+check("the keyboard stays", u32.GetForegroundWindow() == front, who())
 picture("muted")
 push("mic")
 check("and on again", app.s["listening"] is True)
