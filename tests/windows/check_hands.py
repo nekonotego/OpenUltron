@@ -328,10 +328,16 @@ CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 subprocess.Popen(
     [CHROME, "--no-first-run", "--no-default-browser-check", "about:blank"]
 )
-time.sleep(8)
+for _ in range(40):
+    time.sleep(0.5)
+    if chrome := d._windows({"chrome"}):
+        break
+print("chrome windows:", chrome, "in front:", d.focus(chrome[0]) if chrome else None)
 seen.append(d.browser_in_use())
 d.focus(pad)
 seen.append(d.browser_in_use())
+for h in d._windows(d._BROWSERS):
+    print("    ", h, auto.ControlFromHandle(h), "Ultron's" if d._ours(h) else "")
 print("browser in use:", seen)
 if seen != ["Edge", "Chrome", "Chrome"]:
     FAILED.append("the browser used last")
