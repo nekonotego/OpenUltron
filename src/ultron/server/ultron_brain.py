@@ -859,6 +859,27 @@ def ask_once(messages: list[dict[str, Any]]) -> str:
     return (data["choices"][0]["message"].get("content") or "").strip()
 
 
+# Ultron's window asks several times a second what its voice is doing: not in the log.
+logging.getLogger("uvicorn.access").addFilter(
+    lambda r: "/v1/ultron/presence" not in str(r.args)
+)
+
+# One connection to the AI, kept open: a new one for every step cost a TLS handshake
+# across the ocean each time.
+_HTTP = httpx.Client(limits=httpx.Limits(keepalive_expiry=300))
+
+
+def _get_ready() -> None:
+    """You began to talk: connect to the AI meanwhile. Asks it nothing, costs nothing."""
+    now = llm.choice()
+    if now["provider"] in ("chatgpt", "ollama"):
+        return
+    try:
+        _HTTP.head(llm.base_of(now["provider"], now.get("base", "")), timeout=5)
+    except httpx.HTTPError as exc:
+        logger.info("No early connection to the AI: %s", exc)
+
+
 def _chat_stream(  # -> Generator[str, None, dict]
     messages: list[dict[str, Any]],
     own_browser: bool = True,
@@ -877,7 +898,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     usage: dict[str, Any] | None = None
     seen_model = model_id
     try:
-        with httpx.stream(
+        with _HTTP.stream(
             "POST",
             url,
             json=body,
@@ -950,6 +971,12 @@ def _chat_stream(  # -> Generator[str, None, dict]
     from ultron.server import usage_meter
 
     usage_meter.record(seen_model, usage, "reply")
+    logger.warning(
+        "brain %s: first words %d ms, all %.1f s",
+        seen_model,
+        _BRAIN["ms"],
+        time.time() - t,
+    )
     return {
         "role": "assistant",
         "content": content,
@@ -1651,9 +1678,15 @@ def _is_mode_command(said: str) -> bool:
 
 
 def _instant(conv: str, said: str) -> str | None:
-    out = _instant_intl(said)
-    if out is not None:
+    out = _instant_intl(said) or lang.time_asked(said)
+    if out:
         return out
+    site, opened = lang.site_asked(said)
+    if site:
+        result = _run_tool(conv, "open_website", {"url_or_search": site}, said)
+        if result.startswith("Opened") or "switched to its tab" in result:
+            return opened
+        # open somewhere it couldn't switch to: the AI finds it on the screen
     text = _FILLER.sub("", said.strip())
     for pat, act in _INSTANT:
         m = pat.fullmatch(text)
@@ -3219,7 +3252,10 @@ def ultron_presence_set(request: Request, body: dict[str, Any]) -> dict[str, Any
     _check(request, json_body=True)
     from ultron.server import sentinel_mode
 
-    sentinel_mode.set_presence(str(body.get("state", "idle"))[:20])
+    state = str(body.get("state", "idle"))[:20]
+    if state == "hearing" and sentinel_mode.presence()["state"] != "hearing":
+        threading.Thread(target=_get_ready, daemon=True).start()
+    sentinel_mode.set_presence(state, float(body.get("level") or 0))
     return {"ok": True}
 
 

@@ -66,13 +66,13 @@ def test_unfinished_sentence_stays_one(monkeypatch):
 
 
 def test_talking_on_during_the_check_is_kept(monkeypatch):
-    mic = Mic(monkeypatch, (LOUD, 1.0), (QUIET, 0.8), (LOUD, 1.0))
+    mic = Mic(monkeypatch, (LOUD, 1.0), (QUIET, 0.64), (LOUD, 1.0))
     _, audio, asked = record(mic, [True, True])
     assert len(asked) == 2 and len(audio) / ud.SR > 2.8
 
 
 def test_a_slow_check_never_drops_what_came_meanwhile(monkeypatch):
-    mic = Mic(monkeypatch, (LOUD, 1.0), (QUIET, 0.8), (LOUD, 1.0))
+    mic = Mic(monkeypatch, (LOUD, 1.0), (QUIET, 0.64), (LOUD, 1.0))
     _, audio, _ = record(mic, [False, True], check_s=3.0)
     assert len(audio) / ud.SR > 2.8
 
@@ -80,7 +80,7 @@ def test_a_slow_check_never_drops_what_came_meanwhile(monkeypatch):
 def test_soft_last_syllables_are_still_you_talking(monkeypatch):
     mic = Mic(monkeypatch, (LOUD, 1.0), (SOFT, 0.4))
     _, _, asked = record(mic, [True])
-    assert asked[0] > 1.9  # not 1.6: the soft part counts
+    assert asked[0] > 1.7  # not 1.4: the soft part counts
 
 
 @pytest.mark.parametrize(
@@ -134,7 +134,9 @@ def test_hear_reuses_the_check(monkeypatch):
         owner_at=0,
         conversing=False,
         set_state=lambda s: None,
-        mouth=SimpleNamespace(echo=lambda *a: False, said=[], turn=None),
+        mouth=SimpleNamespace(
+            echo=lambda *a: False, said=[], turn=None, soon=lambda heard: None
+        ),
         brain=SimpleNamespace(ask=asked.put, history=[]),
     )
     ears._hear(mic, None, [], 30.0, wake_word=False)
@@ -290,3 +292,29 @@ def test_closing_the_microphone_stops_everything_it_was_hearing(monkeypatch, tmp
     assert not ud.load_settings()["listening"]  # still closed after a restart
     app.mute(False)
     assert told[-1] == "ready" and ud.load_settings()["listening"]
+
+
+@pytest.mark.parametrize("answer_after, plays", [(None, True), (0.2, False)])
+def test_a_short_word_fills_the_silence(monkeypatch, answer_after, plays):
+    """6 s without a sound felt broken. The word is only for a late answer, never on
+    top of one, and is not what "Latency" in the log measures."""
+    m = ud.Mouth.__new__(ud.Mouth)
+    m.s, m.gen, m.busy, m.lang_hint = {"private_voice": False}, 0, False, "zh"
+    m.q, m.ready = queue.Queue(), queue.Queue()
+    m.turn, m.words = ud.Turn(0, 0), {}
+    monkeypatch.setattr(m, "_edge", lambda text: ("sound", 24000))
+    monkeypatch.setattr(ud.lang, "fixed_reply", lambda: "")
+    ran = []
+    monkeypatch.setattr(
+        ud.threading,
+        "Thread",
+        lambda target, **k: SimpleNamespace(start=lambda: ran.append(target)),
+    )
+    monkeypatch.setattr(ud.time, "sleep", lambda s: None)
+    m.soon("帮我打开第一个视频")
+    if answer_after is not None:
+        m.turn.mark("first_sentence")
+    ran[0]()
+    assert m.ready.empty() is not plays
+    if plays:
+        assert m.ready.get()[1] in ud.lang.SOON["zh"]["do"]

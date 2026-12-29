@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import queue
+import random
 import re
 import socket
 import subprocess
@@ -50,7 +51,7 @@ HUD_PORT = 5173  # ensure_services moves API/HUD to free ports if other apps hol
 HUD = "http://localhost:5173/ultron"  # vite binds IPv6 localhost; 127.0.0.1 gives a network error
 SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
-PAUSE_CHECK = 8  # quiet chunks (0.64 s) before asking "is that sentence finished?"
+PAUSE_CHECK = 5  # quiet chunks (0.4 s) before asking "is that sentence finished?"
 UNFINISHED_PAUSE_S = 1.8  # how long to wait when it isn't
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -543,16 +544,18 @@ def autostart_on() -> bool:
 # -- presence ------------------------------------------------------------------------------
 
 
-def report_state(state: str) -> None:
-    """Tell the API our voice state, so the humanoid look in the Ultron window follows it."""
-
-    def post():
-        try:
-            httpx.post(f"{API}/v1/ultron/presence", json={"state": state}, timeout=2)
-        except Exception:
-            pass
-
-    threading.Thread(target=post, daemon=True).start()
+def report_presence(app: UltronApp) -> None:
+    """Tell the server what the voice is doing, so the orb in Ultron's window moves with
+    it: each change at once, and while you talk how loud you are."""
+    with httpx.Client(trust_env=False, timeout=2) as client:
+        while True:
+            app.news.wait(0.12 if app.state == "hearing" else None)
+            app.news.clear()
+            try:
+                now = {"state": app.state, "level": round(app.level, 2)}
+                client.post(f"{API}/v1/ultron/presence", json=now)
+            except httpx.HTTPError:
+                time.sleep(1)  # the server is starting, or gone
 
 
 # -- voice out ------------------------------------------------------------------------
@@ -625,6 +628,7 @@ class Mouth:
         # Ultron's own voice, removed from the mic (talk over it without headphones).
         self.aec = EchoCanceller()
         self.lang_hint: str | None = None  # the language you last spoke
+        self.words: dict[tuple[str, str], object] = {}  # "好的。" ready to be played
 
         ultron_voice.warm()  # so the first reply isn't held up by scipy's import
         threading.Thread(target=self._synth, daemon=True, name="ultron-voice").start()
@@ -633,6 +637,37 @@ class Mouth:
     def tell(self, key: str) -> None:
         """A line on the screen for a few seconds, not spoken: can it hear you now?"""
         self.note, self.note_until = lang.note(key), time.time() + 5
+
+    def soon(self, heard: str) -> None:
+        """You asked for something and the answer isn't there within half a second: a
+        short word that it is on its way. Found live: 6 s of silence before it spoke."""
+        code = lang.fixed_reply() or self.lang_hint or lang.primary()
+        words, gen, turn = lang.soon(heard, code), self.gen, self.turn
+        if not words or self.s["private_voice"]:
+            return
+
+        def wait() -> None:
+            time.sleep(0.5)
+            audio = self.word(random.choice(words))
+            if audio is None or gen != self.gen or self.speaking:
+                return
+            if turn is None or "first_sentence" not in turn.t:
+                self.ready.put((gen, *audio))
+
+        threading.Thread(target=wait, daemon=True, name="ultron-soon").start()
+
+    def word(self, text: str):  # noqa: ANN201
+        """(text, its sound in the voice you chose), made once. None if that failed."""
+        from ultron import ultron_voice
+
+        key = (text, repr(ultron_voice.settings()) + str(self.s.get("voice")))
+        if key not in self.words:
+            try:
+                self.words[key] = self._edge(text)
+            except Exception as exc:  # offline: there is just no word in between
+                log.info("No short word ready: %s", exc)
+                return None
+        return text, self.words[key]
 
     def say(self, text: str) -> None:
         if has_words(text):  # any letter or digit, in any script (not just a-z)
@@ -722,8 +757,9 @@ class Mouth:
                                 self.aec.play(*audio)
                             except Exception:  # speak anyway
                                 log.warning("Echo reference failed", exc_info=True)
-                            turn, self.turn = self.turn, None
-                            if turn is not None:
+                            word = any(text == t for t, _ in self.words)
+                            turn, self.turn = self.turn, self.turn if word else None
+                            if turn is not None and not word:
                                 turn.mark("speaking")
                                 log.info(turn.report())
                             sd.play(*audio)
@@ -1101,7 +1137,13 @@ class Ears:
     def _read(self, stream) -> np.ndarray:
         """80 ms of mic audio with Ultron's own voice taken out (when AEC is on)."""
         data = stream.read(CHUNK)[0][:, 0]
-        return self.app.mouth.aec.process(data, getattr(stream, "last_captured", None))
+        mouth = self.app.mouth
+        data = mouth.aec.process(data, getattr(stream, "last_captured", None))
+        loud = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
+        # a soft voice (220) shows a little, a loud one (3000) fully
+        level = max(0.0, min(1.0, np.log10(max(loud, 1) / 100) / 1.5))
+        self.app.level = 0.0 if mouth.speaking else level
+        return data
 
     def _models(self):
         from faster_whisper import WhisperModel
@@ -1155,6 +1197,10 @@ class Ears:
         on = self.app.s["listening"]  # you may have closed the microphone last time
         self.app.mouth.tell("muted" if not on else "ready" if talk else "ready_name")
         self.app.mouth.say("Ultron online.")
+        for code in lang.languages():
+            for word in lang.SOON.get(code, {}).values():
+                for text in word:
+                    self.app.mouth.word(text)
         self.app.check_own_change()
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
@@ -1551,6 +1597,7 @@ class Ears:
             getattr(self, "last_voice_at", time.time()), time.time()
         )
         threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
+        self.app.mouth.soon(text)
 
 
 # -- HUD window + floating widget ------------------------------------------------------------------
@@ -1697,7 +1744,9 @@ def orb_frames(state: str, size: int):
     """The floating orb: loops rendered from the HUD's v3 neural orb (scripts/make_widget_orb.py)."""
     from PIL import Image, ImageOps, ImageSequence
 
-    look = {"follow": "hearing", "starting": "idle", "paused": "idle"}.get(state, state)
+    # Waiting for you looks calm: found live, with the same look as "hearing" nothing
+    # on the orb changed when you began to talk.
+    look = {"follow": "idle", "starting": "idle", "paused": "idle"}.get(state, state)
     frames = []
     with Image.open(Path(__file__).with_name("widget_orb") / f"{look}.webp") as im:
         for f in ImageSequence.Iterator(im):
@@ -1739,11 +1788,13 @@ class Widget:
         "error": 0.9,
         "starting": 0.6,
     }
-    ACTIVE = ("hearing", "thinking", "speaking", "follow")
+    ACTIVE = ("hearing", "thinking", "speaking")
     SIZE = 96
 
     def __init__(self, app: UltronApp):
         import tkinter as tk
+
+        from PIL import ImageTk
 
         from ultron import orb_buttons
 
@@ -1791,6 +1842,10 @@ class Widget:
             min(max(vy, y), vy + vh - self.H),
         )
         self.win.geometry(f"{self.SIZE}x{self.H}+{x}+{y}")
+        self.rings = [
+            ImageTk.PhotoImage(orb_buttons.ring(self.SIZE, n / 3)) for n in range(4)
+        ]
+        self.ring = self.canvas.create_image(0, 0, anchor="nw")
         self.row = self.canvas.create_image(0, self.SIZE + self.LABEL_H, anchor="nw")
         self.row_shows: bool | None = None
         self.box = None  # where you type, while it is open
@@ -2119,6 +2174,9 @@ class Widget:
                     self.tick if state in self.ACTIVE else self.tick // 2
                 )  # calm states turn slowly
                 self.canvas.itemconfigure(self.img, image=frames[i % len(frames)])
+            lit = state in ("hearing", "follow", "idle") and self.app.level > 0.2
+            step = min(3, int(self.app.level * 4)) if lit else -1
+            self.canvas.itemconfigure(self.ring, image=self.rings[step] if lit else "")
         self.root.after(70, self._frame)
 
     def run(self):
@@ -2164,6 +2222,8 @@ class UltronApp:
         self.pilot = ""  # Pilot mode's status while it is on ("" = off)
         self.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
         self.activity: dict = {}  # what Ultron is doing, for the info bar
+        self.level = 0.0  # how loud you are now, 0 to 1
+        self.news = threading.Event()  # a new state for Ultron's window
         self.conversing = False
         self.dictating = 0.0  # when dictation last heard you (0 = off)
         self.dictated_latin = False
@@ -2184,7 +2244,7 @@ class UltronApp:
         if state == self.state or self.icon is None:
             return
         self.state = state
-        report_state(state)
+        self.news.set()
         self.icon.icon = self._image(self.COLORS[state])
         self.icon.title = self.TIPS[state]
 
@@ -2466,6 +2526,7 @@ class UltronApp:
         # Still "starting" until the ears are ready: found live, it said "online" 50 s
         # before it could hear, and everything said in between was lost.
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
+        threading.Thread(target=report_presence, args=(self,), daemon=True).start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
 
     def run(self) -> None:

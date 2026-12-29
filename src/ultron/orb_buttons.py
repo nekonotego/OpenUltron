@@ -54,3 +54,15 @@ def render(width: int, scale: float, listening: bool) -> Image.Image:
         d.rectangle(at(tx, kx - 0.7, -2.1, kx + 0.7, -0.7), fill=ink)
     d.line(at(tx, -3.4, 2, 3.4, 2), fill=ink, width=line)
     return img.resize((width, round(H * scale)), Image.LANCZOS)
+
+
+def ring(size: int, level: float) -> Image.Image:
+    """Around the orb while you talk: the louder (0 to 1), the thicker and brighter."""
+    img = Image.new("RGBA", (size * SS, size * SS), (0, 0, 0, 0))
+    width = round(size * SS * (0.015 + 0.03 * level))
+    colour = (255, round(90 + 110 * level), round(60 + 60 * level), 255)
+    end = size * SS - SS
+    ImageDraw.Draw(img).ellipse((SS, SS, end, end), outline=colour, width=width)
+    img = img.resize((size, size), Image.LANCZOS)
+    img.putalpha(img.getchannel("A").point(lambda v: 255 * (v > 127)))
+    return img

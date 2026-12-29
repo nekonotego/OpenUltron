@@ -508,26 +508,42 @@ export function UltronPage() {
   const humanoidRef = useRef<HTMLIFrameElement>(null);
   // Phone: same origin is fine (the sandbox already gives the frame an opaque origin).
   const humanoidOrigin = onPhone() ? '' : `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
+  // The PC app's ears: what they are doing and how loud you are. Found live: with them on,
+  // the orb here looked the same from your first word to the end of the answer.
+  const deskRef = useRef<{ phase: Phase; level: number }>({ phase: 'idle', level: 0 });
+  const [desk, setDesk] = useState(''); // the PC app's own word for it: hearing, paused...
+  useEffect(() => {
+    if (onPhone()) return;
+    const DESKTOP: Record<string, Phase> = { hearing: 'listening', follow: 'listening', thinking: 'thinking', speaking: 'speaking' };
+    let asking = false;
+    const id = setInterval(() => {
+      if (asking || settingsRef.current.ears !== 'desktop') return;
+      asking = true;
+      fetch(hub() + '/v1/ultron/presence', { headers: authHeaders() })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          const now = DESKTOP[d?.state] ?? 'idle';
+          deskRef.current = { phase: now, level: d?.state === 'hearing' ? d.level ?? 0 : 0 };
+          setDesk(d?.state ?? '');
+        })
+        .catch(() => undefined)
+        .finally(() => { asking = false; });
+    }, 150);
+    return () => clearInterval(id);
+  }, []);
   useEffect(() => {
     if (look !== 'humanoid') return;
-    const DESKTOP: Record<string, string> = { hearing: 'listening', follow: 'listening', thinking: 'thinking', speaking: 'speaking' };
-    let desktop = 'idle';
     let sent = '';
     const push = (force = false) => {
       const p = phaseRef.current;
-      const state = p !== 'idle' ? p : desktop;
+      const state = p === 'thinking' || p === 'speaking' ? p : deskRef.current.phase !== 'idle' ? deskRef.current.phase : p;
       if (state !== sent || force) {
         sent = state;
         humanoidRef.current?.contentWindow?.postMessage({ state }, '*'); // sandboxed: no origin to name; it only carries a state
       }
     };
     const fast = setInterval(push, 150);
-    const slow = setInterval(() => {
-      fetch(hub() + '/v1/ultron/presence', { headers: authHeaders() })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => { desktop = DESKTOP[d?.state] ?? 'idle'; push(true); })
-        .catch(() => undefined);
-    }, 700);
+    const slow = setInterval(() => push(true), 700);
     return () => { clearInterval(fast); clearInterval(slow); };
   }, [look, humanoidOrigin]);
   // Which side panels are folded away, remembered between visits.
@@ -1356,8 +1372,10 @@ export function UltronPage() {
     const frame = (t: number) => {
       cancelAnimationFrame(raf); // the background ticker may call this too
       raf = requestAnimationFrame(frame);
-      const p = phaseRef.current;
-      const micLevel = rms(micAnalyserRef.current);
+      const mine = phaseRef.current;
+      const byDesk = mine === 'listening' && !micAnalyserRef.current && deskRef.current.phase !== 'idle';
+      const p = byDesk ? deskRef.current.phase : mine;
+      const micLevel = byDesk ? deskRef.current.level / 6 : rms(micAnalyserRef.current);
 
       if (p === 'listening' && recorderRef.current) {
         const v = vadRef.current;
@@ -1450,7 +1468,9 @@ export function UltronPage() {
   // ------------------------------------------------------------------- view
   const accent = ACCENTS[settings.accent].c;
   const listening = (!!streamRef.current || phoneEarsRef.current) && phase !== 'idle';
-  const statusText = {
+  const byDesk = phase === 'listening' && settings.ears === 'desktop' && !onPhone();
+  const shown: Phase = byDesk && (desk === 'thinking' || desk === 'speaking') ? desk : phase;
+  const statusText = byDesk && desk === 'paused' ? t('Microphone off') : {
     idle: 'Standby',
     listening: settings.ears === 'desktop' && !onPhone()
       ? t('Listening · just talk')
@@ -1461,11 +1481,11 @@ export function UltronPage() {
           : 'Listening',
     thinking: 'Processing',
     speaking: 'Speaking',
-  }[phase];
+  }[shown];
 
   return (
     <div
-      className={`jv jv-${phase} jv-look-${look} ${vision && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}`}
+      className={`jv jv-${shown} jv-look-${look} ${vision && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}`}
       style={{ '--acc': accent } as React.CSSProperties}
     >
       {vision && (
@@ -1667,7 +1687,7 @@ export function UltronPage() {
         <aside className={`jv-panel jv-now ${folded.now ? 'jv-folded' : ''}`} aria-label={t('What Ultron is doing')} aria-live="polite">
           <button className="jv-fold" onClick={() => fold('now')} aria-expanded={!folded.now}>
             <h2>{t('Now')}</h2>
-            <span className="jv-sum"><span className={`jv-pulse jv-pulse-${phase}`} />{statusText}</span>
+            <span className="jv-sum"><span className={`jv-pulse jv-pulse-${shown}`} />{statusText}</span>
             <ChevronDown className="jv-chev" size={16} aria-hidden />
           </button>
           <div className="jv-body" inert={folded.now}>

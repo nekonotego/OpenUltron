@@ -129,3 +129,58 @@ def test_a_command_is_answered_in_its_language(monkeypatch):
     monkeypatch.setattr(b.lang, "fixed_reply", lambda: "")
     "".join(b.reply_stream("lang", [{"role": "user", "content": "打开第一个视频"}]))
     assert "Chinese gets Simplified Chinese" in seen[0][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    "said, answer",
+    [("现在就几点。", "点"), ("请问现在几点了？", "点"), ("今何時ですか？", "時")]
+    + [("¿Qué hora es?", "Son las"), ("今天几点下班", ""), ("几点开会", "")],
+)
+def test_the_time_needs_no_ai(said, answer, monkeypatch):
+    # Found live: 6.7 s for "what time is it", 3.7 of them waiting for the AI.
+    monkeypatch.setattr(b.lang, "fixed_reply", lambda: "")
+    got = b.lang.time_asked(said)
+    assert answer in got and bool(got) == bool(answer)
+
+
+@pytest.mark.parametrize(
+    "said, site",
+    [
+        ("能不能帮我点开YouTube?", "youtube.com"),
+        ("打开油管", "youtube.com"),
+        ("打开B站官网吧。", "bilibili.com"),
+        ("YouTubeを開いて", "youtube.com"),
+        ("Abre YouTube, por favor", "youtube.com"),
+        ("Open YouTube.", "youtube.com"),
+        ("打开YouTube的第一个视频", ""),  # more than the site: that needs the AI
+        ("不要打开YouTube", ""),
+        ("打开ChatGPT", ""),  # may be the app
+        ("打开设置", ""),
+    ],
+)
+def test_a_site_you_name_opens_without_the_ai(said, site):
+    assert b.lang.site_asked(said)[0] == site
+
+
+def test_opening_a_site_says_so_in_your_language(monkeypatch):
+    monkeypatch.setattr(b.lang, "fixed_reply", lambda: "")
+    done = []
+    out = "www.youtube.com was already open; I switched to its tab."
+    monkeypatch.setattr(b, "_run_tool", lambda c, n, a, s="": done.append(a) or out)
+    assert b._instant("t", "帮我打开YouTube") == "YouTube 打开了。"
+    assert done == [{"url_or_search": "youtube.com"}]
+
+
+@pytest.mark.parametrize(
+    "said, kind",
+    [
+        ("帮我把第三行填上", "do"),
+        ("Play the next one", "do"),
+        ("明天天气怎么样？", "ask"),
+    ]
+    + [("谢谢", ""), ("好的", ""), ("Thank you", "")],
+)
+def test_a_short_word_only_when_you_asked_for_something(said, kind):
+    code = "zh" if any(c > "一" for c in said) else "en"
+    want = b.lang.SOON[code][kind] if kind else []
+    assert b.lang.soon(said, code) == want

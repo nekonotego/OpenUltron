@@ -48,14 +48,18 @@ def set_look(value: str) -> None:
     _FILE.write_text(json.dumps({"look": value}))
 
 
-def set_presence(state: str) -> None:
-    _presence.update(state=state, at=time.time())
+def set_presence(state: str, level: float = 0) -> None:
+    _presence.update(state=state, level=level, at=time.time())
 
 
 def presence() -> dict[str, Any]:
     # A desktop app that stopped reporting is treated as idle.
     fresh = time.time() - _presence["at"] < 120
-    return {"state": _presence["state"] if fresh else "idle", "look": look()}
+    return {
+        "state": _presence["state"] if fresh else "idle",
+        "level": _presence.get("level", 0),
+        "look": look(),
+    }
 
 
 def run(name: str, args: dict[str, Any], said: str) -> str:

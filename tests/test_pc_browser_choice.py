@@ -92,7 +92,7 @@ def test_brain_falls_back_to_the_combo_when_its_model_fails(monkeypatch):
 
         yield R()
 
-    monkeypatch.setattr(b.httpx, "stream", fake_stream)
+    monkeypatch.setattr(b._HTTP, "stream", fake_stream)
     gen = b._chat_stream([{"role": "user", "content": "hi"}], model="some/other-model")
     assert next(gen) == "Hi."
     assert asked == ["some/other-model", b.CLOUD_MODEL]

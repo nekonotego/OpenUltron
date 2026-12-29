@@ -39,6 +39,7 @@ app = SimpleNamespace(
     done=False,
     pilot="",
     activity={},
+    level=0.0,
 )
 app.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
 app.toggle_widget = lambda: None
@@ -211,6 +212,16 @@ push("mic")
 check("mute button", app.s["listening"] is False)
 check("the keyboard stays", u32.GetForegroundWindow() == front, who())
 picture("muted")
+# You begin to talk: the orb must show it at once, not when the answer comes.
+app.level, began = 0.8, time.time()
+while not w.canvas.itemcget(w.ring, "image") and time.time() - began < 3:
+    spin(0.02)
+took = time.time() - began
+check("the orb lights up while you talk", took < 0.2, f"{took * 1000:.0f} ms")
+picture("talking")
+app.level = 0.0
+spin(0.2)
+check("and goes calm again", not w.canvas.itemcget(w.ring, "image"))
 push("mic")
 check("and on again", app.s["listening"] is True)
 push("type")

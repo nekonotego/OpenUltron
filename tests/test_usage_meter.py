@@ -82,7 +82,7 @@ def test_stream_asks_for_usage_and_records_it(monkeypatch):
         seen["body"] = json
         return Resp()
 
-    monkeypatch.setattr(b.httpx, "stream", stream)
+    monkeypatch.setattr(b._HTTP, "stream", stream)
     chosen = {"provider": "claude", "model": "", "base": ""}
     monkeypatch.setattr(b.llm, "choice", lambda: chosen)
     monkeypatch.setattr(
@@ -134,7 +134,7 @@ def test_unknown_provider_is_not_sent_stream_options(monkeypatch):
         seen["body"] = json
         return Resp()
 
-    monkeypatch.setattr(b.httpx, "stream", stream)
+    monkeypatch.setattr(b._HTTP, "stream", stream)
     monkeypatch.setattr(
         b,
         "_endpoint",

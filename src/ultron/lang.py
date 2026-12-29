@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import datetime
 
 SUPPORTED = ("zh", "en", "ja", "es")
 
@@ -607,6 +608,114 @@ SITE_NAMES = {
     "spotify": r"スポティファイ",
     "gmail": r"谷歌邮箱|Gメール",
 }
+
+
+# Asked for every day, so they are done without the AI: 3 s sooner. The names people say,
+# and where they lead. Not here: names that are also apps (ChatGPT, Spotify, Discord).
+SITES = {
+    r"youtube": "youtube.com",
+    r"google": "google.com",
+    r"gmail|谷歌邮箱": "mail.google.com",
+    r"bilibili": "bilibili.com",
+    r"baidu": "baidu.com",
+    r"zhihu": "zhihu.com",
+    r"weibo": "weibo.com",
+    r"twitter|x": "x.com",
+    r"github": "github.com",
+    r"wikipedia": "wikipedia.org",
+    r"netflix": "netflix.com",
+    r"reddit": "reddit.com",
+    r"xiaohongshu": "xiaohongshu.com",
+    r"douyin": "douyin.com",
+}
+_PLEASE = re.compile(
+    r"^\W*(ultron|奥创|奧創|ウルトロン)?\W*((请问|請問|你|能不能|能否|可不可以|可以|能|请|請|帮我|幫我|给我|給我|"
+    r"麻烦你?|麻煩你?|(can|could|would) you|please|puedes|por favor)\s*)*"
+    r"|((一下|吧|吗|嗎|呢|啊|呀|好吗|好嗎|可以吗|可以嗎|好不好|行吗|please|por favor|ください|くれる)|\W)*$",
+    re.I,
+)
+_OPEN_SITE = re.compile(
+    r"(?:打开|打開|点开|點開|开一下|进入|進入|去|上|open(?: up)?|go to|abre|entra en)\s*(?:一下)?\s*(.+?)"
+    r"(?:的?(?:网站|網站|官网|官網|首页|首頁|网页|網頁))?"
+    r"|(.+?)(?:を)?(?:開いて|ひらいて|開けて)",
+    re.I,
+)
+_TIME = re.compile(
+    r"(现在|現在|目前)?(就|是|到底|大概)*(几点|幾點|什么时间|什麼時間|什么时候了)(了|钟|鐘)*"
+    r"|(今|いま)(は|って)?何時(ですか|だっけ|なの|かな)?|¿?qu[eé] hora es( ahora)?",
+    re.I,
+)
+_SAY_TIME = {
+    "zh": "现在 {0} 点 {1} 分。",
+    "ja": "{0}時{1}分です。",
+    "es": "Son las {0}:{1:02d}.",
+}
+_SAY_OPEN = {
+    "zh": "{0} 打开了。",
+    "ja": "{0} を開きました。",
+    "es": "{0} abierto.",
+    "en": "{0} is open.",
+}
+
+
+def time_asked(said: str) -> str:
+    """The answer to "what time is it", or ""."""
+    if not _TIME.fullmatch(_PLEASE.sub("", said)):
+        return ""
+    code = fixed_reply() or (
+        "ja"
+        if "何" in said
+        else "zh"
+        if "点" in said or "點" in said or "时" in said or "時" in said
+        else "es"
+    )
+    now = datetime.now()
+    return _SAY_TIME.get(code, "It's {0}:{1:02d}.").format(now.hour, now.minute)
+
+
+def site_asked(said: str) -> tuple[str, str]:
+    """("youtube.com", what to say once it is open) for "打开油管", else ("", "")."""
+    m = _OPEN_SITE.fullmatch(_PLEASE.sub("", said))
+    name = (m[1] or m[2]).strip() if m else ""
+    for pat, site in SITES.items():
+        other = SITE_NAMES.get(pat.split("|")[0], r"(?!)")
+        if name and re.fullmatch(f"{pat}|{other}", name, re.I):
+            code = "ja" if re.search(r"[\u3040-\u30ff]", said) else ""
+            code = code or ("zh" if re.search(r"[\u4e00-\u9fff]", said) else "")
+            code = code or (
+                "es" if re.match(r"\W*(abre|entra|puedes)", said, re.I) else "en"
+            )
+            return site, _SAY_OPEN.get(fixed_reply() or code, _SAY_OPEN["en"]).format(
+                name
+            )
+    return "", ""
+
+
+# Said when the answer takes a moment (Mouth.soon): for something to do, for a question.
+SOON = {
+    "zh": {"do": ["好的。", "马上。"], "ask": ["我看看。", "稍等。"]},
+    "ja": {"do": ["はい。", "すぐに。"], "ask": ["ええと。", "確認します。"]},
+    "es": {"do": ["Vale.", "Enseguida."], "ask": ["A ver.", "Un momento."]},
+    "en": {"do": ["Right away.", "On it."], "ask": ["Let me see.", "One moment."]},
+}
+_DO = re.compile(
+    r"\b(open|click|play|pause|scroll|close|press|type|go to|switch|set|turn|add|write|"
+    r"send|find|search|look up)\b|帮我|幫我|搜|查|设|設|写|寫|発|探して|調べて|busca|pon\b",
+    re.I,
+)
+_ASK = re.compile(
+    r"[?？]|吗|嗎|什么|什麼|怎么|怎麼|多少|哪|谁|誰|为什么|為什麼|几|幾|何|どう|なぜ|いつ|どこ|"
+    r"\b(what|when|where|who|why|how|which|qu[eé]|c[oó]mo|cu[aá]ndo|d[oó]nde)\b",
+    re.I,
+)
+
+
+def soon(said: str, code: str) -> list[str]:
+    """Short words for "I'm on it"; none for a thank-you or a yes."""
+    words = SOON.get(code, SOON["en"])
+    if PC_TASK_INTL.search(said) or _DO.search(said):
+        return words["do"]
+    return words["ask"] if _ASK.search(said) else []
 
 
 def site_named(base: str, said: str) -> bool:
