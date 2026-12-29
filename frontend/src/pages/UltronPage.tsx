@@ -1406,6 +1406,10 @@ export function UltronPage() {
       const target = p === 'speaking' ? speakingLevel : p === 'listening' ? micLevel * 6 : 0;
       levelRef.current += (Math.min(target, 1) - levelRef.current) * 0.25;
       const lvl = levelRef.current;
+      // It grows and lights up with your voice, so you see at once that you are heard.
+      const heard = byDesk && p === 'listening' ? lvl : 0;
+      canvas.style.transform = heard > 0.02 ? `scale(${1 + heard * 0.18})` : '';
+      canvas.style.filter = heard > 0.02 ? `brightness(${1 + heard * 0.9})` : '';
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const size = canvas.clientWidth;
@@ -1470,7 +1474,7 @@ export function UltronPage() {
   const listening = (!!streamRef.current || phoneEarsRef.current) && phase !== 'idle';
   const byDesk = phase === 'listening' && settings.ears === 'desktop' && !onPhone();
   const shown: Phase = byDesk && (desk === 'thinking' || desk === 'speaking') ? desk : phase;
-  const statusText = byDesk && desk === 'paused' ? t('Microphone off') : {
+  const statusText = byDesk && desk === 'paused' ? t('Microphone off') : byDesk && desk === 'hearing' ? t('Hearing you') : {
     idle: 'Standby',
     listening: settings.ears === 'desktop' && !onPhone()
       ? t('Listening · just talk')
