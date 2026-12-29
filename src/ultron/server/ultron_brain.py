@@ -2086,7 +2086,8 @@ def _reply_events(conv: str, messages: list[dict[str, Any]]):
     if draft is not None:
         done = _approved(conv, draft, last)
         if done is not None:
-            yield done
+            # the hint after a click is for the AI, not to be read out to you
+            yield done.replace(" If that was all the user asked, stop and say so.", "")
             job = draft.get("job")
             if conv in _DRAFTS:  # it asks one more thing first
                 if job:

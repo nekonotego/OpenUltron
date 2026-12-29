@@ -254,7 +254,14 @@ def test_after_your_yes_the_rest_of_the_job_goes_on(ai, monkeypatch):  # noqa: F
     monkeypatch.setattr(
         b,
         "_modules",
-        lambda: [SimpleNamespace(__name__="x", execute=lambda a, p: "Clicked “下单”.")],
+        lambda: [
+            SimpleNamespace(
+                __name__="x",
+                execute=lambda a, p: (
+                    "Clicked “下单”. If that was all the user asked, stop and say so."
+                ),
+            )
+        ],
     )
     assert "Say yes" in say("buy it and write it down") and [i for i, _ in did] == [1]
     got = say("yes")
