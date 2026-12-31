@@ -27,7 +27,8 @@ import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, 
  * neural orb (WebGL, lib/neuralOrb.ts), with the classic canvas web as fallback.
  */
 
-const REPO = 'github.com/codeWithNitish01/OpenUltron';
+const REPO = 'github.com/nekonotego/OpenUltron';
+const ORIGINAL = 'github.com/codeWithNitish01/OpenUltron'; // its author's support panel; see also NOTICE
 // Tips: UPI in India, USDT (ERC-20) everywhere else. The UPI QR only, not its ID (a phone number).
 const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';
 const CUPS = ['coffee', 'chai', 'tea', 'café', 'Kaffee', 'té', 'चाय']; // one cup, every language
@@ -1525,10 +1526,9 @@ export function UltronPage() {
       )}
       <style>{CSS}</style>
       <div className="jv-grid" aria-hidden />
-      {/* Credit on every launch and in every screen recording */}
       <div className="jv-splash" aria-hidden>
         <div className="jv-brand">U·L·T·R·O·N</div>
-        <div className="jv-sub">Open Ultron · by Nitish</div>
+        <div className="jv-sub">Open Ultron</div>
         <div className="jv-sub jv-url">{REPO}</div>
       </div>
 
@@ -1851,7 +1851,7 @@ export function UltronPage() {
                 <small>Free</small>
                 <h3>⭐ Star on GitHub</h3>
                 <p>Costs nothing. Helps others find me.</p>
-                <a className="jv-reset jv-go" href={`https://${REPO}`} target="_blank" rel="noopener noreferrer">
+                <a className="jv-reset jv-go" href={`https://${ORIGINAL}`} target="_blank" rel="noopener noreferrer">
                   Give a star
                 </a>
               </article>
@@ -1872,7 +1872,7 @@ export function UltronPage() {
             </div>
             <p className="jv-support-foot">
               Supporters join the{' '}
-              <a href={`https://${REPO}#hall-of-fame`} target="_blank" rel="noopener noreferrer">
+              <a href={`https://${ORIGINAL}#hall-of-fame`} target="_blank" rel="noopener noreferrer">
                 Hall of fame ♥
               </a>
               . Built by one human, mostly at 3 AM; Ultron stays free either way.{' '}
