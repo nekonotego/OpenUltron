@@ -66,7 +66,7 @@ def test_the_box_really_moves_when_you_ask(monkeypatch, tmp_path):
     app.hud_talk, app.state, app.started, app.moved = False, "idle", 1e12, 0.0
     b._run_tool_raw("t", "answers_place", {"place": "bottom"})
     said = {"caption_at": b._CAPTION["at"], "caption": b._CAPTION["place"]}
-    monkeypatch.setattr(ud.httpx, "get", lambda *a, **k: NS(json=lambda: said))
+    monkeypatch.setattr(ud.httpx.Client, "get", lambda *a, **k: NS(json=lambda: said))
     monkeypatch.setattr(ud, "float_hud", lambda on: None)
     turns = []
 
