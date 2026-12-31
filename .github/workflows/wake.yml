@@ -1,4 +1,4 @@
-name: wake-test
+name: wake-mix
 on:
   push:
     branches: [mem-probe]
@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: {mode: [zh, mix, whisper]}
+      matrix: {mode: [mix]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

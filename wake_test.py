@@ -52,7 +52,7 @@ async def near():
 N2=asyncio.run(near())
 def spot(code,lines,score,thr):
     d=W/M[code]; k=W/"k.txt"; k.write_text("\n".join(lines)+"\n",encoding="utf-8")
-    g=lambda p:str(sorted(d.glob(p+"-epoch-12-*.int8.onnx"))[0])
+    g=lambda p:str((sorted(d.glob(p+"-epoch-12-*.int8.onnx")) or sorted(d.glob(p+"*int8.onnx")) or sorted(d.glob(p+"*.onnx")))[0])
     return sherpa_onnx.KeywordSpotter(tokens=str(d/"tokens.txt"),encoder=g("encoder"),decoder=g("decoder"),joiner=g("joiner"),keywords_file=str(k),num_threads=4,keywords_score=score,keywords_threshold=thr,num_trailing_blanks=1)
 def hits(sp,a):
     s=sp.create_stream(); s.accept_waveform(SR,a); s.accept_waveform(SR,np.zeros(SR//2,np.float32)); s.input_finished(); n=0
@@ -64,6 +64,7 @@ def hits(sp,a):
 random.shuffle(neg)
 import time
 MODE=sys.argv[1]
+print([ (p.name,p.stat().st_size) for m in M.values() for p in (W/m).glob("*")]) if MODE=="mix" else None
 def grid(code,cands,files=None):
     toks={l.split()[0] for l in (W/M[code]/"tokens.txt").read_text(encoding="utf-8").splitlines() if l.strip()}
     c=[k for k in cands if all(t in toks for t in k.split())]
