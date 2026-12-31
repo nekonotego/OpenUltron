@@ -3,7 +3,7 @@ name: windows-install
 on:
   push:
     branches: [zh-voice, main]
-    paths: ["*.cmd", scripts/setup-ultron.ps1, configs/ultron/cloud-keys.example.env, pyproject.toml, uv.lock, frontend/package-lock.json, tests/windows/check_install.py, tests/windows/check_memory.py, src/ultron/hearing.py, .github/workflows/windows-install.yml]
+    paths: ["*.cmd", scripts/setup-ultron.ps1, configs/ultron/cloud-keys.example.env, pyproject.toml, uv.lock, frontend/package-lock.json, tests/windows/check_install.py, tests/windows/check_memory.py, src/ultron/hearing.py, src/ultron/speech/light_whisper.py, .github/workflows/windows-install.yml]
   workflow_dispatch:
 permissions:
   contents: read

@@ -266,7 +266,7 @@ def load_stt(factory):
 
 def load_models() -> tuple:
     """(wake word check, speech-to-text, device). Runs in the program of hearing.py."""
-    from faster_whisper import WhisperModel
+    from ultron.speech.light_whisper import WhisperModel
 
     # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
     # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
@@ -2383,9 +2383,11 @@ class UltronApp:
     def _events(self) -> None:
         """Speak reminders / morning brief and pause while the HUD listens."""
         vision = False
+        # one client: a new one every second read the certificates each time
+        client = httpx.Client(trust_env=False)
         while True:
             try:
-                d = httpx.get(
+                d = client.get(
                     f"{API}/v1/ultron/events", params={"client": "desktop"}, timeout=5
                 ).json()
                 self.hud_listening = bool(d.get("hud_listening"))

@@ -10,16 +10,7 @@ from typing import List, Optional
 
 from ultron.core.registry import SpeechRegistry
 from ultron.speech._stubs import Segment, SpeechBackend, TranscriptionResult
-
-try:
-    from faster_whisper import WhisperModel
-except ImportError:
-    WhisperModel = None  # type: ignore[assignment, misc]
-
-try:
-    import ctranslate2
-except ImportError:
-    ctranslate2 = None  # type: ignore[assignment]
+from ultron.speech.light_whisper import WhisperModel, ctranslate2
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +41,7 @@ class FasterWhisperBackend(SpeechBackend):
         self._idle: Optional[threading.Timer] = None
 
     def _put_away_later(self) -> None:
-        """Not used for ten minutes: give the memory back; the next use loads it again."""
+        """Unused for ten minutes: give the memory back; the next use loads it."""
         if self._idle is not None:
             self._idle.cancel()
         self._idle = threading.Timer(IDLE_S, setattr, (self, "_model", None))

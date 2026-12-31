@@ -103,3 +103,15 @@ def test_the_windows_server_is_left_alone_while_a_page_is_open(monkeypatch):
         psutil, "net_connections", lambda k: [conn("LISTEN"), conn("ESTABLISHED")]
     )
     assert not ud.rest_hud() and not ud._HUD_ASLEEP.is_set()
+
+
+def test_listening_never_loads_pytorch():
+    """400 MB in every program that listens, only because Kokoro had installed it."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; from ultron.speech.light_whisper import WhisperModel; "
+        "assert sys.modules.get('torch') is None and 'torch' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
