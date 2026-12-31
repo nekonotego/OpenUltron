@@ -1,4 +1,4 @@
-name: wake-false
+name: wake-hint
 on:
   push:
     branches: [mem-probe]

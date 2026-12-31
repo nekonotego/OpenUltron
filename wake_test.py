@@ -97,9 +97,9 @@ def noise(k):
     x={0:n*.05,1:n*np.exp(-t*30)*.5,2:np.sin(2*np.pi*(200+300*rng.random())*t)*.2,3:n*(np.sin(2*np.pi*4*t)>.6)*.2,4:np.cumsum(n)/300}[k%5]
     return np.concatenate([x.astype(np.float32),pad])
 nz=[noise(k) for k in range(150)]
-for name in ("small","large-v3-turbo"):
+for name in ("small",):
     w=WhisperModel(name,device="cpu",compute_type="int8",cpu_threads=4)
-    for hw in (None,"ホシミ"):
+    for hw in ("ホシミ",):
         f=lambda a:"".join(s.text for s in w.transcribe(a,language="ja",beam_size=1,hotwords=hw,without_timestamps=True)[0]).strip()
         t0=time.time(); miss=[]; ok=0
         for v,t,a in P:
@@ -107,6 +107,6 @@ for name in ("small","large-v3-turbo"):
             if WAKE.search(h): ok+=1
             else: miss.append(h)
         per=(time.time()-t0)/len(P)
-        r=real if name=="small" else real[:250]
+        r=real[::2] if name=="small" else real[:250]
         fr=[h for h in map(f,r) if WAKE.search(h)]; fn=[h for h in map(f,nz) if WAKE.search(h)]
         print(f"RESULT {name} hot={hw} called {ok}/{len(P)} {per:.2f}s each; false: speech {len(fr)}/{len(r)} {fr[:12]} noise {len(fn)}/{len(nz)} {fn[:5]}; missed {miss}",flush=True)
