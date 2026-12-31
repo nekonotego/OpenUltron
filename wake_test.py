@@ -6,7 +6,7 @@ SR=16000; W=Path("w"); W.mkdir(exist_ok=True); random.seed(1)
 def get(u,to):
     urllib.request.urlretrieve(u,to); return to
 R="https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
-M={"en":"sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01","zh":"sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"}
+M={"mix":"sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20","zh":"sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"}
 for m in M.values():
     tarfile.open(get(R+m+".tar.bz2",W/"m.tar.bz2")).extractall(W,filter="data")
 JA=["ja-JP-NanamiNeural","ja-JP-KeitaNeural"]
@@ -60,32 +60,40 @@ def hits(sp,a):
         sp.decode_stream(s)
         if sp.get_result(s): n+=1; sp.reset_stream(s)
     return n
-toks={l.split()[0] for l in (W/M["zh"]/"tokens.txt").read_text(encoding="utf-8").splitlines()}
-zh=[]
-for h,x,m in itertools.product(["h ōu","h ǒu","h òu","h uò","h uǒ"],["x ī","x ǐ","x í","sh ī","x ì"],["m ī","m ǐ","m ì","m í"]):
-    k=f"{h} {x} {m}"
-    if all(t in toks for t in k.split()): zh.append(k)
-en=[t for t in sherpa_onnx.text2token(["HOSHIMI","HO SHI MI","HOSHI MI","HO SHE ME","HOSHE ME","HOE SHE ME","HO SHEE MEE"],tokens=str(W/M["en"]/"tokens.txt"),tokens_type="bpe",bpe_model=str(W/M["en"]/"bpe.model"))]
-en=[" ".join(t) for t in en]; print("en",en); print("zh",len(zh))
-def test(code,lines,score,thr,full=True):
-    sp=spot(code,[f"{l} @K{i}" for i,l in enumerate(lines)],score,thr)
-    ja=[hits(sp,a)>0 for v,t,a in P if v in JA]; ot=[hits(sp,a)>0 for v,t,a in P if v not in JA]
-    r=f"ja {np.mean(ja):.0%} other {np.mean(ot):.0%}"
-    if full:
-        nb=sum(hits(sp,a)>0 for _,a in N2); fa=sum(hits(sp,a) for a in neg); r+=f" | near-words {nb}/{len(N2)} | false {fa} = {fa/hours:.1f}/h"
-    return np.mean(ja),r
-for code,ls in (("en",en),("zh",zh)):
-    one=[(test(code,[l],2.0,.1,False),l) for l in ls]; one.sort(key=lambda x:-x[0][0])
-    for (m,r),l in one[:8]: print(code,"single",l,r)
-    best=[l for _,l in one]
-    for k in (3,8,20):
+
+random.shuffle(neg)
+import time
+MODE=sys.argv[1]
+def grid(code,cands,files=None):
+    toks={l.split()[0] for l in (W/M[code]/"tokens.txt").read_text(encoding="utf-8").splitlines() if l.strip()}
+    c=[k for k in cands if all(t in toks for t in k.split())]
+    print(code,"usable",len(c),"of",len(cands), sorted(toks)[:400] if len(c)<3 else "")
+    t0=time.time(); sc=[]
+    for k in c:
+        sp=spot(code,[k+" @K"],2.0,.1)
+        ja=np.mean([hits(sp,a)>0 for v,t,a in P if v in JA]); ot=np.mean([hits(sp,a)>0 for v,t,a in P if v not in JA]); sc.append((ja+ot/2,ja,ot,k))
+    sc.sort(reverse=True); print("scan s",round(time.time()-t0))
+    for x in sc[:12]: print("  single",x)
+    best=[x[3] for x in sc]
+    sub=neg[:120]; hs=sum(map(len,sub))/SR/3600
+    for n in (1,4,12):
         for score,thr in ((1.5,.25),(2,.15),(2.5,.1),(3,.05)):
-            print(code,"top",k,score,thr,test(code,best[:k],score,thr)[1],flush=True)
-from faster_whisper import WhisperModel
-for name in ("tiny","small"):
-    w=WhisperModel(name,device="cpu",compute_type="int8"); from collections import Counter; c=Counter()
-    for v,t,a in P:
+            sp=spot(code,[f"{l} @K{i}" for i,l in enumerate(best[:n])],score,thr)
+            ja=np.mean([hits(sp,a)>0 for v,t,a in P if v in JA]); ot=np.mean([hits(sp,a)>0 for v,t,a in P if v not in JA])
+            nb=[t for t,a in N2 if hits(sp,a)]; fa=sum(hits(sp,a) for a in sub)
+            print(f"{code} top{n} {score}/{thr} ja {ja:.0%} other {ot:.0%} near {len(nb)}/24 {sorted(set(nb))} false {fa/hs:.1f}/h ({hs:.2f}h)",flush=True)
+if MODE=="zh":
+    grid("zh",[f"{h} {x} {m}" for h,x,m in itertools.product(["h ōu","h ǒu","h òu","h uò","h uǒ","h uǒ"],["x ī","x ǐ","x í","sh ī","x ì"],["m ī","m ǐ","m ì","m í"])])
+elif MODE=="mix":
+    grid("mix",[f"HH {o} {sh} {i} M {j}" for o,sh,i,j in itertools.product(["OW1","OW0","AO1","AO0","AA1"],["SH"],["IY1","IY0","IH1","IH0"],["IY1","IY0","IH0"])]
+      +[f"{h} {x} {m}" for h,x,m in itertools.product(["h ōu","h ǒu","h uǒ"],["x ī","x ǐ"],["m ī","m ǐ","m ì"])])
+else:
+    from faster_whisper import WhisperModel; from collections import Counter
+    for name in ("tiny","small"):
+        w=WhisperModel(name,device="cpu",compute_type="int8")
         for hw in (None,"ホシミ"):
-            seg,_=w.transcribe(a,language="ja",beam_size=1,hotwords=hw,without_timestamps=True); c[(hw,t,"".join(s.text for s in seg)[:14])]+=1
-    print("whisper",name)
-    for k,n in c.most_common(70): print("  ",n,k)
+            c=Counter(); f=lambda a:"".join(s.text for s in w.transcribe(a,language="ja",beam_size=1,hotwords=hw,without_timestamps=True)[0]).strip()
+            for v,t,a in P: c[("JA" if v in JA else "other",f(a)[:16])]+=1
+            print("== whisper",name,hw)
+            for k,n in sorted(c.items(),key=lambda x:(x[0][0],-x[1])): print("  ",n,*k)
+            print("  near",[f(a)[:14] for t,a in N2][::2],flush=True)
