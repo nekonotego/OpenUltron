@@ -52,7 +52,9 @@ HUD = "http://localhost:5173/ultron"  # vite binds IPv6 localhost; 127.0.0.1 giv
 SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
 PAUSE_CHECK = 5  # quiet chunks (0.4 s) before asking "is that sentence finished?"
+REST_AFTER_S = 60  # microphone off this long: put the speech models away
 UNFINISHED_PAUSE_S = 1.8  # how long to wait when it isn't
+OPEN_BELL = "Local\\UltronOpen"  # rung when you click the shortcut again
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -169,9 +171,15 @@ def _stt_device() -> str:
     return _auto_stt()[0]
 
 
+# (model, device) that the program with the speech models really uses, see hearing.py
+_LOADED: list[tuple[str, str]] = []
+
+
 def _stt_model() -> str:
     """Accuracy first: large-v3-turbo on a GPU (~1 GB VRAM in int8_float16), small on
     a CPU. English-only mode keeps upstream's base.en."""
+    if _LOADED:
+        return _LOADED[0][0]
     if not lang.multilingual():
         return os.environ.get("ULTRON_DESKTOP_STT", "base.en")
     chosen = os.environ.get("ULTRON_DESKTOP_STT", "").strip()
@@ -254,6 +262,23 @@ def load_stt(factory):
             log.warning("GPU speech-to-text failed (%s); using the CPU", exc)
             os.environ["ULTRON_STT_DEVICE"] = "cpu"  # the CPU default model from now on
     return factory(_stt_model(), device="cpu", compute_type="int8"), "cpu"
+
+
+def load_models() -> tuple:
+    """(wake word check, speech-to-text, device). Runs in the program of hearing.py."""
+    from faster_whisper import WhisperModel
+
+    # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
+    # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
+    # ULTRON_WAKE_MODEL=tiny (multilingual) also hears "奥创"; tiny.en is the tested
+    # default and hears "Ultron" best.
+    wake = WhisperModel(_wake_model(), device="cpu", compute_type="int8", cpu_threads=2)
+    # Chinese needs a multilingual model: "small" on the CPU by default (base is too
+    # weak for Chinese). With VRAM to spare: ULTRON_STT_DEVICE=cuda and
+    # ULTRON_DESKTOP_STT=large-v3-turbo.
+    stt, device = load_stt(WhisperModel)
+    log.info("Speech-to-text: %s on %s", _stt_model(), device)
+    return wake, stt, device
 
 
 class Heard:
@@ -373,8 +398,10 @@ _CHILDREN: list[subprocess.Popen] = []
 def _is_ultron(port: int) -> bool:
     try:
         return (
-            "available"
-            in httpx.get(f"http://127.0.0.1:{port}/v1/speech/health", timeout=2).json()
+            "level"  # not /v1/speech/health: that loads a speech model just to answer
+            in httpx.get(
+                f"http://127.0.0.1:{port}/v1/ultron/presence", timeout=2
+            ).json()
         )
     except (httpx.HTTPError, ValueError, TypeError):
         return False
@@ -456,7 +483,22 @@ def ensure_services() -> None:
             )
         )
     if not _is_hud(HUD_PORT):
-        log.info("Starting Ultron HUD")
+        start_hud()
+    for _ in range(180):
+        if (not _uses_local_omniroute() or _port_open(20128)) and _port_open(port):
+            return
+        time.sleep(1)
+    log.warning("Services did not come up in time")
+
+
+_HUD_LOCK = threading.Lock()
+_HUD_ASLEEP = threading.Event()  # Ultron's window was closed for a while
+
+
+def start_hud() -> None:
+    """The web server behind Ultron's window (hidden)."""
+    log.info("Starting Ultron HUD")
+    with open(HOME_DIR / "desktop-services.log", "ab") as out:
         _CHILDREN.append(
             subprocess.Popen(
                 [
@@ -465,7 +507,7 @@ def ensure_services() -> None:
                     "--no-browser",
                     "--no-server",
                     "--api-port",
-                    str(port),
+                    API.rsplit(":", 1)[1],
                     "--frontend-port",
                     str(HUD_PORT),
                 ],
@@ -475,11 +517,53 @@ def ensure_services() -> None:
                 creationflags=NOWIN,
             )
         )
-    for _ in range(180):
-        if (not _uses_local_omniroute() or _port_open(20128)) and _port_open(port):
-            return
-        time.sleep(1)
-    log.warning("Services did not come up in time")
+
+
+def _hud_programs() -> list:
+    """The programs of the window's web server, whichever Ultron started them; none
+    while a page is open in any browser (each keeps a connection to it)."""
+    import psutil
+
+    on_port = [c for c in psutil.net_connections("tcp") if c.laddr.port == HUD_PORT]
+    if any(c.status == "ESTABLISHED" for c in on_port):
+        return []
+    for pid in {c.pid for c in on_port if c.status == "LISTEN" and c.pid}:
+        try:
+            line = [
+                p
+                for p in psutil.Process(pid).parents()
+                if "--frontend-port" in p.cmdline()
+            ]
+            if line:  # never another app's
+                return [line[-1], *line[-1].children(recursive=True)]
+        except psutil.Error:
+            pass
+    return []
+
+
+def rest_hud() -> bool:
+    """Nobody looks at Ultron's window: stop its web server. open_hud starts it again."""
+    import psutil
+
+    with _HUD_LOCK:
+        programs = _hud_programs()
+        if not programs:
+            return False
+        _HUD_ASLEEP.set()
+        for p in reversed(programs):
+            try:
+                p.terminate()
+            except psutil.Error:
+                pass
+        log.info("Window closed: its web server is stopped")
+        return True
+
+
+def wake_hud() -> None:
+    with _HUD_LOCK:
+        if _HUD_ASLEEP.is_set():
+            _HUD_ASLEEP.clear()
+            start_hud()
 
 
 def stop_server() -> None:
@@ -1117,13 +1201,10 @@ class Ears:
     def __init__(self, app: UltronApp):
         self.app = app
         self.restart = threading.Event()
-        # "Ultron" / "奥创" keyword spotter (sherpa-onnx, like py-xiaozhi). It loads in
-        # the background; the Whisper check below keeps working either way.
-        from ultron import wake_kws
-
-        self.kws = wake_kws.KeywordWakeProcess() if wake_kws.enabled() else None
-        if self.kws is not None:
-            self.kws.start()
+        self.hearing = None  # the program with the speech models, while it is needed
+        self.kws = self.stt = self.burst_stt = None
+        self.online = False  # said so once
+        self._rescue = None  # restarts Ultron unless the microphone comes back
 
     @staticmethod
     def _own_name(mouth) -> bool:
@@ -1145,25 +1226,36 @@ class Ears:
         self.app.level = 0.0 if mouth.speaking else level
         return data
 
-    def _models(self):
-        from faster_whisper import WhisperModel
+    def _wake_up(self) -> None:
+        """Load what is needed to hear you."""
+        from ultron import wake_kws
+        from ultron.hearing import Hearing
 
-        # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
-        # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
-        # ULTRON_WAKE_MODEL=tiny (multilingual) also hears "奥创"; tiny.en is the tested
-        # default and hears "Ultron" best.
-        wake = WhisperModel(
-            _wake_model(), device="cpu", compute_type="int8", cpu_threads=2
-        )
-        # Chinese needs a multilingual model: "small" on the CPU by default (base is too
-        # weak for Chinese). With VRAM to spare: ULTRON_STT_DEVICE=cuda and
-        # ULTRON_DESKTOP_STT=large-v3-turbo.
-        stt, device = load_stt(WhisperModel)
-        log.info("Speech-to-text: %s on %s", _stt_model(), device)
+        # "Ultron" / "奥创" keyword spotter (sherpa-onnx, like py-xiaozhi). It loads in
+        # the background; the Whisper check below keeps working either way.
+        self.kws = wake_kws.KeywordWakeProcess() if wake_kws.enabled() else None
+        if self.kws is not None:
+            self.kws.start()
+        self.hearing = Hearing()
+        _LOADED[:] = [(self.hearing.model, self.hearing.device)]
+        self.stt = self.hearing.stt
         # On a GPU the big model checks wake bursts too: a fraction of a second there,
         # and it hears "奥创" where tiny on the CPU wrote "Bon wah, bon, bon" (live test).
-        self.burst_stt = stt if device == "cuda" and lang.multilingual() else None
-        return wake, stt
+        big = self.hearing.device == "cuda" and lang.multilingual()
+        self.burst_stt = self.stt if big else None
+        log.info("Ears ready")
+
+    def _rest(self) -> None:
+        """Give the memory back: with the microphone off none of it is used."""
+        hearing, self.hearing, self.stt = self.hearing, None, None
+        self.burst_stt = None
+        _LOADED.clear()
+        if self.kws is not None:
+            self.kws.close()
+        self.kws = None
+        if hearing is not None:
+            hearing.close()
+            log.info("Microphone off: speech models put away")
 
     def burst_text(self, wake, audio: np.ndarray) -> str:
         big = getattr(self, "burst_stt", None)
@@ -1190,21 +1282,28 @@ class Ears:
     def run(self) -> None:
         import sounddevice as sd
 
-        wake, stt = self._models()
-        self.stt = stt
-        log.info("Ears ready")
-        talk = self.app.hud_talk or self.app.s.get("always_talk")
-        on = self.app.s["listening"]  # you may have closed the microphone last time
-        self.app.mouth.tell("muted" if not on else "ready" if talk else "ready_name")
-        self.app.mouth.say("Ultron online.")
-        for code in lang.languages():
-            for word in lang.SOON.get(code, {}).values():
-                for text in word:
-                    self.app.mouth.word(text)
-        self.app.check_own_change()
-        voice_id.ensure_model()  # first start: fetch it now, for the voice setup
+        if not self.app.s["listening"]:  # you closed the microphone last time
+            self._online()
         while True:
             self.restart.clear()
+            if not self.app.s["listening"]:
+                self._rest()
+                self._mic_is_back()  # nothing to rescue: it is closed on purpose
+                self.app.set_state("paused")
+                while not self.app.s["listening"]:
+                    time.sleep(0.2)
+            if self.hearing is None or not self.hearing.alive():
+                self.app.set_state("starting")
+                self.app.mouth.tell("waking" if self.online else "starting")
+                try:
+                    self._rest()  # what is left of one that ended by itself
+                    self._wake_up()
+                except Exception:
+                    log.warning("Can't hear yet; trying again in 5 s", exc_info=True)
+                    self.app.set_state("error")
+                    time.sleep(5)
+                    continue
+                self._online()
             dev = pick_mic(self.app.s["mic"])
             try:
                 with sd.InputStream(
@@ -1220,13 +1319,10 @@ class Ears:
                         if dev is not None
                         else "default mic",
                     )
-                    rescue = getattr(self, "_rescue", None)
-                    if rescue is not None:
-                        rescue.cancel()
-                        self._rescue = None
+                    self._mic_is_back()
                     mic = BufferedMic(stream)
                     try:
-                        self._loop(mic, wake, stt)
+                        self._loop(mic, self.hearing.wake, self.stt)
                     finally:
                         mic.close()
             except Exception:
@@ -1236,9 +1332,10 @@ class Ears:
                 # ears stuck in the audio reset or the reopen. If the mic is not back within
                 # 45 s, exit with an error: the watchdog starts a fresh process, which
                 # always gets the mic back.
-                rescue = threading.Timer(45, self._stuck)
-                rescue.daemon = True
-                rescue.start()
+                if self._rescue is None:  # one, from the first failure on
+                    self._rescue = threading.Timer(45, self._stuck)
+                    self._rescue.daemon = True
+                    self._rescue.start()
                 time.sleep(5)
                 # A dead stream (device reset, sleep, a mic unplugged) leaves PortAudio in a bad
                 # state; reopening on top of it can corrupt memory and kill the app. Start it fresh.
@@ -1254,7 +1351,29 @@ class Ears:
                             AUDIO_LOCK.release()
                 except Exception:
                     log.warning("Audio reset failed", exc_info=True)
-                self._rescue = rescue  # cancelled once the mic is open again
+
+    def _online(self) -> None:
+        self._tell()
+        if self.online:
+            return
+        self.online = True
+        self.app.mouth.say("Ultron online.")
+        for code in lang.languages():
+            for word in lang.SOON.get(code, {}).values():
+                for text in word:
+                    self.app.mouth.word(text)
+        self.app.check_own_change()
+        voice_id.ensure_model()  # first start: fetch it now, for the voice setup
+
+    def _mic_is_back(self) -> None:
+        if self._rescue is not None:
+            self._rescue.cancel()
+            self._rescue = None
+
+    def _tell(self) -> None:
+        talk = self.app.hud_talk or self.app.s.get("always_talk")
+        on = self.app.s["listening"]
+        self.app.mouth.tell("muted" if not on else "ready" if talk else "ready_name")
 
     def _stuck(self) -> None:
         log.error("Microphone did not come back in 45 s; restarting Ultron")
@@ -1268,11 +1387,16 @@ class Ears:
         noise = 100.0  # a usual room, until this one is known
         pre = PreRoll()  # the soft start of what you say is under the loudness bar
         recent: collections.deque = collections.deque(maxlen=25)  # 2 s, for voice ID
+        off = 0.0  # since when the microphone is off
         while not self.restart.is_set():
             chunk = self._read(stream)
             if not s["listening"] or self.app.hud_listening:
                 self.app.set_state("paused")
+                off = 0.0 if s["listening"] else off or time.time()
+                if off and time.time() - off > REST_AFTER_S:
+                    return  # the microphone closes and the models go
                 continue
+            off = 0.0
             recent.append(chunk)
             if self.app.dictating:
                 noise = self._dictate(stream, stt, chunk, pre, noise)
@@ -1681,6 +1805,7 @@ def open_hud() -> None:
     def go():
         # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
         # the default port, so check the page itself, not just that the port is open.
+        wake_hud()
         url = HUD
         for _ in range(120):
             env = os.environ.get("ULTRON_HUD_PORT", "")
@@ -2170,14 +2295,21 @@ class Widget:
                     self.frames[st] = [ImageTk.PhotoImage(f) for f in self.pil[st]]
             frames = self.frames.get(state) or self.frames.get("idle")
             if frames:
-                i = (
-                    self.tick if state in self.ACTIVE else self.tick // 2
-                )  # calm states turn slowly
+                # calm states turn slowly; with the microphone off it stands still
+                i = 0 if state == "paused" else self.tick
+                i = i if state in self.ACTIVE else i // 2
                 self.canvas.itemconfigure(self.img, image=frames[i % len(frames)])
             lit = state in ("hearing", "follow", "idle") and self.app.level > 0.2
             step = min(3, int(self.app.level * 4)) if lit else -1
             self.canvas.itemconfigure(self.ring, image=self.rings[step] if lit else "")
-        self.root.after(70, self._frame)
+        self.root.after(250 if self._nothing_new() else 70, self._frame)
+
+    def _nothing_new(self) -> bool:
+        """Microphone off and nothing going on: look less often, it costs power."""
+        app, mouth = self.app, self.app.mouth
+        busy = app.activity.get("state") or app.pilot or mouth.speaking
+        shown = max(mouth.note_until, mouth.last_spoke + 15, mouth.asked + 60)
+        return app.state == "paused" and not busy and time.time() > shown
 
     def run(self):
         self.root.mainloop()
@@ -2303,6 +2435,32 @@ class UltronApp:
             busy = self.activity.get("state")
             time.sleep(0.4 if busy else 1)
 
+    def _tidy(self) -> None:
+        """In the background with the window closed: stop what only the window needs, and
+        with the microphone off too, the voice program (Style-Bert-VITS2)."""
+        shut = 0  # half minutes without the window
+        while True:
+            time.sleep(30)
+            try:
+                shut = 0 if _hud_window() or not _hud_programs() else shut + 1
+                if shut >= 2:
+                    rest_hud()
+                    shut = 0
+                quiet = time.time() - self.mouth.last_spoke > 600
+                if not self.s["listening"] and quiet and not _hud_window():
+                    _stop_voice_servers()
+            except Exception:
+                log.warning("Couldn't tidy up", exc_info=True)
+
+    def _open_calls(self) -> None:
+        """The shortcut was clicked while Ultron runs: only this copy can wake the
+        window's web server, so the other one just rings here (see main)."""
+        k = ctypes.windll.kernel32
+        k.CreateEventW.restype = ctypes.c_void_p
+        bell = ctypes.c_void_p(k.CreateEventW(None, False, False, OPEN_BELL))
+        while k.WaitForSingleObject(bell, 0xFFFFFFFF) == 0:
+            open_hud()
+
     def _tray_tip(self) -> None:
         """The icon by the clock says it too, when you point at it."""
         if self.icon is None or self.state not in self.TIPS:
@@ -2398,7 +2556,8 @@ class UltronApp:
         if off:
             self.mouth.stop()
             self.conversing = False
-        self.mouth.tell("muted" if off else "ready" if self.hud_talk else "ready_name")
+        if off or self.ears.hearing is not None:  # else it says so once it can hear
+            self.ears._tell()
 
     def typed(self, text: str) -> None:
         """Something typed beside the orb: the same as saying it."""
@@ -2528,6 +2687,7 @@ class UltronApp:
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=report_presence, args=(self,), daemon=True).start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
+        threading.Thread(target=self._tidy, daemon=True, name="ultron-tidy").start()
 
     def run(self) -> None:
         import pystray
@@ -2539,6 +2699,7 @@ class UltronApp:
             self.menu(),
         )
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
+        threading.Thread(target=self._open_calls, daemon=True).start()
         dictation.start_hotkey(self.toggle_dictation)
         self.icon.run_detached()  # tray runs in the background; the widget needs the main thread
         Widget(self).run()
@@ -2575,8 +2736,7 @@ def watchdog() -> None:
         time.sleep(3)
 
 
-def main() -> None:
-    HOME_DIR.mkdir(exist_ok=True)
+def log_to_file() -> None:
     logging.basicConfig(
         filename=HOME_DIR / "desktop.log",
         level=logging.INFO,
@@ -2584,6 +2744,11 @@ def main() -> None:
         encoding="utf-8",  # Chinese came out garbled in the log (Windows code page)
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)  # no line per 4-second poll
+
+
+def main() -> None:
+    HOME_DIR.mkdir(exist_ok=True)
+    log_to_file()
     if "--child" not in sys.argv:
         watchdog()
         return
@@ -2591,8 +2756,10 @@ def main() -> None:
     ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
         if "--open" in sys.argv:  # already running: the shortcut just opens the window
-            open_hud()
-            time.sleep(3)
+            k = ctypes.windll.kernel32
+            k.CreateEventW.restype = ctypes.c_void_p
+            bell = k.CreateEventW(None, False, False, OPEN_BELL)
+            k.SetEvent(ctypes.c_void_p(bell))
         return
     try:  # draw the orb at real pixels (sharp) instead of letting Windows stretch it
         ctypes.windll.shcore.SetProcessDpiAwareness(2)

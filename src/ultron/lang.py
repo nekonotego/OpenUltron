@@ -279,6 +279,12 @@ _NOTES = {  # shown on the screen, not spoken
         "es": "Arrancando: aún no te oigo. Te aviso en un minuto.",
         "en": "Starting: I can't hear you yet. I'll tell you in about a minute.",
     },
+    "waking": {  # the microphone was off for a while and you turned it on
+        "zh": "正在打开耳朵，几秒后就能听见。",
+        "ja": "耳を準備しています。数秒で聞こえます。",
+        "es": "Preparando el oído: te oiré en unos segundos.",
+        "en": "Getting my ears ready: a few seconds.",
+    },
     "ready": {
         "zh": "可以说话了。",
         "ja": "どうぞ、話してください。",

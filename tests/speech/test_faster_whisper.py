@@ -169,8 +169,24 @@ def test_faster_whisper_health_captures_load_error():
         side_effect=RuntimeError("missing cublas64_12.dll"),
     ):
         backend = FasterWhisperBackend()
+        assert backend.health() is True  # asking never loads the model
+        with pytest.raises(RuntimeError):
+            backend.transcribe(b"")
         assert backend.health() is False
         assert "missing cublas64_12.dll" in (backend.last_error() or "")
+
+
+def test_the_model_goes_when_it_is_not_used(monkeypatch):
+    monkeypatch.setattr("ultron.speech.faster_whisper.IDLE_S", 0.05)
+    model = MagicMock()
+    model.transcribe.return_value = ([], MagicMock(language="en"))
+    with patch("ultron.speech.faster_whisper.WhisperModel", return_value=model) as made:
+        backend = FasterWhisperBackend()
+        backend.transcribe(b"")
+        backend._idle.join()
+        assert backend._model is None
+        backend.transcribe(b"")
+        assert made.call_count == 2
 
 
 def test_faster_whisper_supported_formats():

@@ -261,7 +261,7 @@ def test_ultrons_own_echo_still_needs_a_loud_voice():
 
 
 def test_it_says_whether_it_can_hear_you(monkeypatch):
-    for key in ("starting", "ready", "ready_name", "standby"):
+    for key in ("starting", "waking", "ready", "ready_name", "standby"):
         assert lang.note(key)
         assert set(lang._NOTES[key]) == {"zh", "ja", "es", "en"}
 
@@ -278,7 +278,8 @@ def test_closing_the_microphone_stops_everything_it_was_hearing(monkeypatch, tmp
     app.brain = SimpleNamespace(ask=lambda t: pytest.fail("it was sent"))
     mic = Mic(monkeypatch, (LOUD, 1.0))
     ears = ud.Ears.__new__(ud.Ears)
-    ears.app, ears.burst_stt = app, None
+    ears.app, ears.burst_stt, app.ears = app, None, ears
+    ears.hearing = object()  # the speech models are loaded
 
     def read(stream):
         if mic.i == 5:

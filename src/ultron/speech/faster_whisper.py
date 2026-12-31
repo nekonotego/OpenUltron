@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import threading
 from typing import List, Optional
 
 from ultron.core.registry import SpeechRegistry
@@ -21,6 +22,12 @@ except ImportError:
     ctranslate2 = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+
+IDLE_S = 600
+_NOT_INSTALLED = (
+    "faster-whisper is not installed. Install with: uv sync --extra desktop"
+)
 
 
 @SpeechRegistry.register("faster-whisper")
@@ -40,6 +47,15 @@ class FasterWhisperBackend(SpeechBackend):
         self._compute_type = compute_type
         self._model: Optional[WhisperModel] = None
         self._last_error: Optional[str] = None
+        self._idle: Optional[threading.Timer] = None
+
+    def _put_away_later(self) -> None:
+        """Not used for ten minutes: give the memory back; the next use loads it again."""
+        if self._idle is not None:
+            self._idle.cancel()
+        self._idle = threading.Timer(IDLE_S, setattr, (self, "_model", None))
+        self._idle.daemon = True
+        self._idle.start()
 
     def _resolve_compute_type(self) -> str:
         """Pick a CTranslate2 compute type supported by the configured device."""
@@ -81,10 +97,7 @@ class FasterWhisperBackend(SpeechBackend):
         """Lazy-load the Whisper model on first use."""
         if self._model is None:
             if WhisperModel is None:
-                self._last_error = (
-                    "faster-whisper is not installed. "
-                    "Install with: uv sync --extra desktop"
-                )
+                self._last_error = _NOT_INSTALLED
                 raise ImportError(self._last_error)
             compute_type = self._resolve_compute_type()
             self._model = WhisperModel(
@@ -150,6 +163,7 @@ class FasterWhisperBackend(SpeechBackend):
         ]
 
         self._last_error = None
+        self._put_away_later()
         return TranscriptionResult(
             text=text,
             language=getattr(info, "language", None),
@@ -159,14 +173,11 @@ class FasterWhisperBackend(SpeechBackend):
         )
 
     def health(self) -> bool:
-        """Check if model is loaded or loadable."""
-        try:
-            self._ensure_model()
-            return True
-        except Exception as exc:
-            self._last_error = str(exc)
-            logger.debug("Faster-Whisper health check failed: %s", exc)
-            return False
+        """Is it installed, and did the last use go well? Never loads the model: the
+        server asks at every start, and that kept hundreds of MB for nothing."""
+        if WhisperModel is None:
+            self._last_error = _NOT_INSTALLED
+        return self._last_error is None
 
     def last_error(self) -> Optional[str]:
         """Return the last model load or transcription error, if any."""
