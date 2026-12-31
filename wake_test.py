@@ -83,18 +83,30 @@ def grid(code,cands,files=None):
             ja=np.mean([hits(sp,a)>0 for v,t,a in P if v in JA]); ot=np.mean([hits(sp,a)>0 for v,t,a in P if v not in JA])
             nb=[t for t,a in N2 if hits(sp,a)]; fa=sum(hits(sp,a) for a in sub)
             print(f"{code} top{n} {score}/{thr} ja {ja:.0%} other {ot:.0%} near {len(nb)}/24 {sorted(set(nb))} false {fa/hs:.1f}/h ({hs:.2f}h)",flush=True)
-if MODE=="zh":
-    grid("zh",[f"{h} {x} {m}" for h,x,m in itertools.product(["h ōu","h ǒu","h òu","h uò","h uǒ","h uǒ"],["x ī","x ǐ","x í","sh ī","x ì"],["m ī","m ǐ","m ì","m í"])])
-elif MODE=="mix":
-    grid("mix",[f"HH {o} {sh} {i} M {j}" for o,sh,i,j in itertools.product(["OW1","OW0","AO1","AO0","AA1"],["SH"],["IY1","IY0","IH1","IH0"],["IY1","IY0","IH0"])]
-      +[f"{h} {x} {m}" for h,x,m in itertools.product(["h ōu","h ǒu","h uǒ"],["x ī","x ǐ"],["m ī","m ǐ","m ì"])])
-else:
-    from faster_whisper import WhisperModel; from collections import Counter
-    for name in ("tiny","small"):
-        w=WhisperModel(name,device="cpu",compute_type="int8")
-        for hw in (None,"ホシミ"):
-            c=Counter(); f=lambda a:"".join(s.text for s in w.transcribe(a,language="ja",beam_size=1,hotwords=hw,without_timestamps=True)[0]).strip()
-            for v,t,a in P: c[("JA" if v in JA else "other",f(a)[:16])]+=1
-            print("== whisper",name,hw)
-            for k,n in sorted(c.items(),key=lambda x:(x[0][0],-x[1])): print("  ",n,*k)
-            print("  near",[f(a)[:14] for t,a in N2][::2],flush=True)
+
+import re
+WAKE=re.compile("(ホシミ|ほしみ|星見|星ミ|星み|ポシミ|干しみ|欲しみ|星実|星美|hoshimi|hosimi)(?!公園|さん|たい|台|町)|^\\W*(ね[えぇー]?\\W*)?(おしみ|おシミ|お締み|惜しみ)(?!な)",re.I)
+from faster_whisper import WhisperModel
+rng=np.random.default_rng(0); B=int(1.6*SR); pad=np.zeros(SR//4,np.float32)
+def loud(a):
+    q=np.where(abs(a)>.05)[0]; return a[max(0,q[0]-1600):][:B] if len(q) else a[:B]
+real=[np.concatenate([loud(a),pad]) for a in neg]
+real+= [np.concatenate([a[len(a)//2:len(a)//2+B],pad]) for a in neg if len(a)>4*SR]
+def noise(k):
+    n=rng.normal(0,1,B); t=np.arange(B)/SR
+    x={0:n*.05,1:n*np.exp(-t*30)*.5,2:np.sin(2*np.pi*(200+300*rng.random())*t)*.2,3:n*(np.sin(2*np.pi*4*t)>.6)*.2,4:np.cumsum(n)/300}[k%5]
+    return np.concatenate([x.astype(np.float32),pad])
+nz=[noise(k) for k in range(150)]
+for name in ("small","large-v3-turbo"):
+    w=WhisperModel(name,device="cpu",compute_type="int8",cpu_threads=4)
+    for hw in (None,"ホシミ"):
+        f=lambda a:"".join(s.text for s in w.transcribe(a,language="ja",beam_size=1,hotwords=hw,without_timestamps=True)[0]).strip()
+        t0=time.time(); miss=[]; ok=0
+        for v,t,a in P:
+            h=f(np.concatenate([a[SR//4:][:B],pad])); 
+            if WAKE.search(h): ok+=1
+            else: miss.append(h)
+        per=(time.time()-t0)/len(P)
+        r=real if name=="small" else real[:250]
+        fr=[h for h in map(f,r) if WAKE.search(h)]; fn=[h for h in map(f,nz) if WAKE.search(h)]
+        print(f"RESULT {name} hot={hw} called {ok}/{len(P)} {per:.2f}s each; false: speech {len(fr)}/{len(r)} {fr[:12]} noise {len(fn)}/{len(nz)} {fn[:5]}; missed {miss}",flush=True)

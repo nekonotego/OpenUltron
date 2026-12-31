@@ -1,4 +1,4 @@
-name: wake-mix
+name: wake-false
 on:
   push:
     branches: [mem-probe]
