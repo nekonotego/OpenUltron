@@ -1009,6 +1009,12 @@ def _run_tool(
     return result
 
 
+def _words(data: Any) -> str:
+    """For an AI to read. Never as \\u732b: a page in Chinese or Japanese came out
+    several times as long, which is slower, dearer and harder to read."""
+    return json.dumps(data, ensure_ascii=False, default=str)
+
+
 def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") -> str:
     from ultron import owner_lock
 
@@ -1022,13 +1028,13 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
             return tasks.NOW.plan(args) if tasks.NOW else "No job is running."
         if name == "get_weather":
             return untrusted.format(
-                "weather service", json.dumps(get_weather(args.get("location", "")))
+                "weather service", _words(get_weather(args.get("location", "")))
             )
         mod = next((m for m in _modules() if name in m.NAMES), None)
         if mod is not None:
             result = mod.run(name, args, said)
             if isinstance(result, dict) and "page" in result:
-                return untrusted.format("a web page", json.dumps(result["page"]))
+                return untrusted.format("a web page", _words(result["page"]))
             if isinstance(result, dict) and "final" in result:
                 # Private answer (e.g. local screen reading): shown to the user, not sent to the cloud.
                 _FINAL[conv] = result["final"]
@@ -1036,7 +1042,7 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
             if isinstance(result, dict) and "untrusted" in result:
                 return untrusted.format(
                     result["untrusted"],
-                    json.dumps(result["data"], ensure_ascii=False, default=str),
+                    _words(result["data"]),
                 )
             if isinstance(result, dict) and "confirm" in result:
                 # Risky PC action: hold it; plain code runs it only after a yes.
@@ -1049,11 +1055,11 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
                     "args": result["args"],
                 }
                 return "Prepared but NOT done yet; the user must confirm."
-            return result if isinstance(result, str) else json.dumps(result)
+            return result if isinstance(result, str) else _words(result)
         if name == "api_usage":
             from ultron.server import usage_meter
 
-            return json.dumps(usage_meter.summary(args.get("period", "today")))
+            return _words(usage_meter.summary(args.get("period", "today")))
         if name == "answers_place":
             place = {"top right": "corner"}.get(
                 args.get("place", ""), args.get("place")
@@ -1070,14 +1076,14 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
         if name == "app_usage":
             from ultron.server import app_tracker
 
-            return json.dumps(app_tracker.usage(args.get("day", "today")))
+            return _words(app_tracker.usage(args.get("day", "today")))
         if name == "web_search":
             hits = web_search(args.get("query", ""))
             web_reader.know(h["link"] for h in hits)
             return untrusted.format("web search", json.dumps(hits, ensure_ascii=False))
         if name == "check_email":
             return untrusted.format(
-                "the user's inbox", json.dumps(check_email(args.get("limit", 5)))
+                "the user's inbox", _words(check_email(args.get("limit", 5)))
             )
         if name == "draft_email":
             raw_to = str(args.get("to", "")).strip()
@@ -1810,6 +1816,13 @@ def _browser(*said: str) -> str:
     return desktop_control.browser_in_use() or "Edge"
 
 
+def _names_it(name: str, ask: str) -> bool:
+    """Is this item's name in what was said? Chinese and Japanese have no spaces."""
+    if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", name):
+        return name in ask
+    return len(name) > 2 and bool(re.search(rf"\b{re.escape(name)}\b", ask, re.I))
+
+
 def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
     """Live data for the user's question (their open web page, weather or web search), or None."""
     ask = _ASK.sub("", said.strip())
@@ -1846,8 +1859,8 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
             # exactly; the model alone took #32 "Reel" (create a reel) 6/6.
             exact = [
                 f"#{n} {kind} {name}"
-                for n, kind, name in re.findall(r'"#(\d+) (\w+) ([^"\\]{3,60})"', page)
-                if kind != "Heading" and re.search(rf"\b{re.escape(name)}\b", ask, re.I)
+                for n, kind, name in re.findall(r'"#(\d+) (\w+) ([^"\\]{2,60})"', page)
+                if kind != "Heading" and _names_it(name, ask)
             ][:3]
             return (
                 f"{page}\n"
