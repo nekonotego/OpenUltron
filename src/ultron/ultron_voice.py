@@ -29,6 +29,8 @@ from typing import Any
 
 import numpy as np
 
+from ultron import llm
+
 VOICE = os.environ.get("ULTRON_VOICE", "en-US-ChristopherNeural")
 PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
 RATE = os.environ.get("ULTRON_RATE", "-6%")
@@ -167,38 +169,43 @@ def public_settings() -> dict[str, Any]:
     return s
 
 
+_SAVING = threading.Lock()
+
+
 def save_settings(new: dict[str, Any]) -> dict[str, Any]:
     """Save what the HUD sent. An empty api_key keeps the saved key; "-" deletes it."""
-    old = settings()
-    merged = {
-        "provider": new.get("provider", old["provider"]),
-        "reply_lang": new.get("reply_lang", old["reply_lang"]),
-        "effect": new.get("effect", old["effect"]),
-    }
-    if merged["reply_lang"] not in REPLY_LANGS:
-        raise ValueError("unknown reply language")
-    if merged["provider"] not in PROVIDERS:
-        raise ValueError("unknown voice provider")
-    for group in ("edge", "custom", "elevenlabs", "sbv2"):
-        part = dict(old[group])
-        incoming = new.get(group) if isinstance(new.get(group), dict) else {}
-        for k in part:
-            v = incoming.get(k)
-            if not isinstance(v, str):
-                continue
-            if k == "api_key":
-                part[k] = "" if v.strip() == "-" else (v.strip() or part[k])
-            else:
-                part[k] = v.strip()[:500]
-        merged[group] = part
-    if merged["sbv2"]["port"] and not merged["sbv2"]["port"].isdigit():
-        raise ValueError("the Style-Bert-VITS2 port must be a number")
-    url = merged["custom"]["url"]
-    if url and not re.match(r"^https?://", url, re.I):
-        raise ValueError("the TTS server address must start with http:// or https://")
-    f = _file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
+    with _SAVING:  # two at once would each forget what the other one set
+        old = settings()
+        merged = {
+            "provider": new.get("provider", old["provider"]),
+            "reply_lang": new.get("reply_lang", old["reply_lang"]),
+            "effect": new.get("effect", old["effect"]),
+        }
+        if merged["reply_lang"] not in REPLY_LANGS:
+            raise ValueError("unknown reply language")
+        if merged["provider"] not in PROVIDERS:
+            raise ValueError("unknown voice provider")
+        for group in ("edge", "custom", "elevenlabs", "sbv2"):
+            part = dict(old[group])
+            incoming = new.get(group) if isinstance(new.get(group), dict) else {}
+            for k in part:
+                v = incoming.get(k)
+                if not isinstance(v, str):
+                    continue
+                if k == "api_key":
+                    part[k] = "" if v.strip() == "-" else (v.strip() or part[k])
+                else:
+                    part[k] = v.strip()[:500]
+            merged[group] = part
+        if merged["sbv2"]["port"] and not merged["sbv2"]["port"].isdigit():
+            raise ValueError("the Style-Bert-VITS2 port must be a number")
+        url = merged["custom"]["url"]
+        if url and not re.match(r"^https?://", url, re.I):
+            raise ValueError(
+                "the TTS server address must start with http:// or https://"
+            )
+        # In one step: a PC that goes off meanwhile must not leave half a file.
+        llm.write_private(_file(), json.dumps(merged, ensure_ascii=False, indent=1))
     return public_settings()
 
 

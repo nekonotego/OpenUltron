@@ -115,7 +115,7 @@ const MAX_UTTERANCE_MS = 20000;
 const IDLE_RECORDER_RESET_MS = 12000;
 const HISTORY_LIMIT = 12;
 const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent to the model
-const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
+const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$|^\W*((ultron|奥创|ウルトロン)\W*)?(新しい会話|会話を(リセット|忘れて|始め直して)|(开始|開始|来个|换个)?新(的)?(对话|對話|会话|聊天)|重新开始(对话|聊天)|忘(掉|了)(刚才|之前)的(对话|聊天)|nueva conversaci[oó]n).{0,6}$/i;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while Ultron talks stops it, with no reply.
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
@@ -362,7 +362,7 @@ export function UltronPage() {
     setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined }))));
     const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
     if (!historyRef.current.length)
-      historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
+      historyRef.current = past.filter((e) => e.ts > Math.max(fresh, ...past.filter((x) => x.role === 'user' && NEW_CHAT.test(x.text)).map((x) => x.ts))).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
   }, []);
   useEffect(() => {
     void relink();
@@ -1088,6 +1088,11 @@ export function UltronPage() {
       if (deskSeen.current.has(e.id)) continue;
       deskSeen.current.add(e.id);
       say({ role: e.role, text: e.text, meta: 'PC' });
+      if (e.role === 'user' && NEW_CHAT.test(e.text)) {
+        historyRef.current = []; // said aloud: this window starts afresh too
+        localStorage.setItem(FRESH_KEY, String(e.ts));
+        continue;
+      }
       historyRef.current.push({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text });
     }
   }, [say]);

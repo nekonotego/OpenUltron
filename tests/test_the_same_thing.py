@@ -1,6 +1,7 @@
 """A yes is for the very thing that was asked about. Found in review: after yes to the
 second "Delete" the first was pressed, or "Delete all" when the page had changed."""
 
+import sys
 from types import SimpleNamespace as NS
 
 import pytest
@@ -60,3 +61,20 @@ def test_one_of_a_kind_may_have_moved(page):
     place = d._place(WIN, page["els"][0])
     page["els"] = [_el("送信", "Button", 300, 460)]
     assert d._same_again(WIN, "送信", place).y == 460
+
+
+def test_press_delete_with_one_in_every_row_asks_which(page):
+    assert d._twins(WIN, page["els"][1]) == 2
+
+
+@pytest.mark.parametrize("length", [60, 61, 120])
+def test_long_names_are_the_same_thing_too(page, length):
+    page["els"] = [_el("長" * length, "Hyperlink", 50, 50)]
+    place = d._place(WIN, page["els"][0])
+    assert d._same_again(WIN, "長" * length, place) == page["els"][0]
+
+
+def test_the_window_is_gone(monkeypatch):
+    monkeypatch.setitem(sys.modules, "uiautomation", NS())
+    monkeypatch.setattr(d._user32, "IsWindow", lambda h: 0, raising=False)
+    assert d._held_window({"hwnd": 7, "app": "Notes"}) is None

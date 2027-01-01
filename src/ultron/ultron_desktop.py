@@ -614,6 +614,12 @@ def set_autostart(on: bool) -> None:
                 pass
 
 
+def autostart_moves_along() -> None:
+    """A new version in another folder: starting with Windows must start that one."""
+    if autostart_on():
+        set_autostart(True)
+
+
 def autostart_on() -> bool:
     import winreg
 
@@ -1033,6 +1039,8 @@ class Brain:
                     lines.append({"role": role, "content": e["text"]})
         except Exception:
             lines = list(self.history[-12:-1])
+            new = [i for i, m in enumerate(lines) if lang.NEW_CHAT.match(m["content"])]
+            lines = lines[new[-1] + 1 :] if new else lines
         lines = lines[-23:]
         if lines and lines[-1]["role"] == "user" and lines[-1]["content"] == text:
             lines.pop()  # our own share of this sentence may already be there
@@ -1104,6 +1112,10 @@ class Brain:
 # -- ears ------------------------------------------------------------------------------------
 
 
+class MicGone(Exception):
+    """The microphone you chose isn't plugged in."""
+
+
 def pick_mic(wanted: str) -> int | None:
     import sounddevice as sd
 
@@ -1120,7 +1132,7 @@ def pick_mic(wanted: str) -> int | None:
         if hit is not None:
             return hit
         # You chose one and it was unplugged: never listen with another instead.
-        raise LookupError(f"The microphone you chose isn't there: {wanted}")
+        raise MicGone(f"The microphone you chose isn't there: {wanted}")
     default = sd.default.device[0]
     if (
         default is not None
@@ -1313,13 +1325,18 @@ class Ears:
                 self._online()
             try:
                 dev = pick_mic(self.app.s["mic"])
-            except LookupError as exc:
+            except MicGone as exc:
                 log.info("%s", exc)
                 self._mic_is_back()  # nothing to rescue: it waits for yours
                 self.app.set_state("error")
                 self.app.mouth.tell("mic_gone")
                 time.sleep(3)
                 self._audio_afresh()  # or a new one is never seen
+                continue
+            except Exception:
+                log.warning("Can't choose a microphone; trying again", exc_info=True)
+                time.sleep(3)
+                self._audio_afresh()
                 continue
             try:
                 with sd.InputStream(
@@ -2797,6 +2814,7 @@ def main() -> None:
     except Exception:
         pass
     load_env()
+    autostart_moves_along()
     open_hud()  # always show the window with the orb, also after a restart
     try:
         UltronApp().run()

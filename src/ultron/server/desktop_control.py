@@ -676,7 +676,7 @@ class _El(NamedTuple):
 _CACHE: dict[int, tuple[float, list[_El]]] = {}
 _TTL_S = 15
 # Name, ControlType, BoundingRectangle, IsOffscreen, IsPassword, LocalizedControlType
-_PROPS = (30005, 30003, 30001, 30022, 30019, 30004)
+_PROPS = (30005, 30003, 30001, 30022, 30019, 30004, 30101)
 
 
 def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]:
@@ -721,13 +721,16 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
             if (
                 not name
                 and kind == "GroupControl"
-                and re.search(r"video|audio", local, re.I)
+                and re.search(
+                    r"video|audio|動画|ビデオ|音声|オーディオ|视频|音频", local, re.I
+                )
             ):
                 # A video has no name; clicking it plays or pauses (Facebook, YouTube).
                 name = local[:1].upper() + local[1:]
             # Headings mark the page's sections ("Results", "Comments"), so "the first
             # result" means the first link after the Results heading, not above it.
-            heading = kind == "TextControl" and local == "heading"
+            # By its role on the page: the other name is in the browser's language.
+            heading = kind == "TextControl" and "heading" in (local, e.CachedAriaRole)
             into = web if in_page else els
             if (
                 (name or (unnamed and kind in _CLICKABLE))
@@ -867,6 +870,11 @@ def _row_of(win: Any, el: _El) -> list[str]:
         for e in _snapshot(win)
         if abs(e.y - el.y) <= high and (e.name, e.x) != (el.name, el.x)
     )[:20]
+
+
+def _twins(win: Any, el: _El) -> int:
+    """How many like it: "press Delete" with one in every row took the first."""
+    return sum((e.name, e.type) == (el.name, el.type) for e in _snapshot(win))
 
 
 def _same_again(win: Any, name: str, place: dict[str, Any]) -> _El | None:
@@ -1652,6 +1660,11 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             else:
                 target = str(args.get("name", "")).strip()[:100]
                 ctrl = _find(win, target) if target else None
+                if ctrl and (twins := _twins(win, ctrl)) > 1:
+                    return (
+                        f"There are {twins} called “{ctrl.name}”. Say which, like the second "
+                        "one (by number: desktop_elements, then id)."
+                    )
                 if ctrl is None and target and _bring_into_view(win, target):
                     ctrl = _find(win, target)
                 if ctrl is None and target:

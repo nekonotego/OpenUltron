@@ -201,6 +201,24 @@ _STOP = _Either(
 )
 _TURN = {"n": 0}
 _ACTING = threading.RLock()  # held while a click, key or page action runs
+_ASKING = threading.Lock()  # stop and a new question never cross
+_MINE = threading.local()  # .turn: which request this thread works for
+
+
+def _current() -> bool:
+    """Does this thread's request still stand? Not after a stop or something new."""
+    return getattr(_MINE, "turn", _TURN["n"]) == _TURN["n"]
+
+
+def _hold(conv: str, draft: dict[str, Any]) -> bool:
+    """Keep an action until your yes; not for a request that is over."""
+    with _ASKING:
+        if _current():
+            _DRAFTS[conv] = {**draft, "ts": time.time()}
+        return _current()
+
+
+_TOO_LATE = "Not done: the user wants something else now."
 
 
 def _take_turn() -> int:
@@ -216,9 +234,10 @@ def _take_turn() -> int:
 
 def stop_acting() -> None:
     """Stop whatever Ultron is doing, and drop any action still waiting for a yes."""
-    _take_turn()
+    with _ASKING:
+        _take_turn()
+        _DRAFTS.clear()
     activity.stopped()
-    _DRAFTS.clear()
 
 
 # conversation id -> pending draft. ponytail: in-memory, lost on restart
@@ -994,11 +1013,13 @@ def _run_tool(
     if task and name.startswith(tasks.HANDS):  # you just said something: about this?
         task.wait(lambda: task.turn == _TURN["n"])
         if task.turn < _TURN["n"] and not task.done:
-            return "Not done: the user wants something else now."
+            return _TOO_LATE
     if not args.get("peek") and not aside and name != "job_plan":
         activity.tool(_TURN["n"], name, args)
     with _ACTING if acts else contextlib.nullcontext():
-        result = _run_tool_raw(conv, name, args, said)
+        # It may have waited here for the last action: you may have said stop meanwhile.
+        over = acts and not aside and not _current()
+        result = _TOO_LATE if over else _run_tool_raw(conv, name, args, said)
     result = redact(result)
     if task and name != "job_plan":
         task.step(name, args, result)
@@ -1046,14 +1067,15 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
                 )
             if isinstance(result, dict) and "confirm" in result:
                 # Risky PC action: hold it; plain code runs it only after a yes.
-                _DRAFTS[conv] = {
-                    "ts": time.time(),
+                draft = {
                     "kind": "pc",
                     "mod": mod.__name__,
                     "say": result["confirm"],
                     "action": result["action"],
                     "args": result["args"],
                 }
+                if not _hold(conv, draft):
+                    return _TOO_LATE
                 return "Prepared but NOT done yet; the user must confirm."
             return result if isinstance(result, str) else _words(result)
         if name == "api_usage":
@@ -1112,12 +1134,13 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
                     "No real email address was given (placeholder or missing). Do not guess: "
                     "ask the user who it should go to, or use 'me' if they mean themself."
                 )
-            _DRAFTS[conv] = {
-                "ts": time.time(),
+            draft = {
                 "to": to,
                 "subject": str(args.get("subject", "")).strip(),
                 "body": str(args.get("body", "")).strip(),
             }
+            if not _hold(conv, draft):
+                return _TOO_LATE
             return (
                 "Draft saved but NOT sent. Tell the user the recipient, the subject and the full body, "
                 "then ask them to say 'send' to send it or 'cancel' to discard it."
@@ -1226,13 +1249,15 @@ def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
                 hands = "desktop_" if mod_name.endswith(own) else ""
                 activity.tool(_TURN["n"], hands + draft["action"], draft["args"])
                 with _ACTING:  # never at the same time as the last task's step
+                    if not _current():
+                        return lang.busy(last)
                     result = mod.execute(draft["action"], draft["args"])
             except Exception as exc:
                 logger.warning("PC action %s failed: %s", draft["action"], exc)
                 result = f"That didn't work: {exc}"
             if isinstance(result, dict):  # one more thing it can't decide alone
                 ask = {"say": result["confirm"], "args": result["args"]}
-                _DRAFTS[conv] = {**draft, **ask, "ts": time.time()}
+                _hold(conv, {**draft, **ask})
                 return result["confirm"]
             log_action(conv, f"approved:{draft['action']}", draft["args"], result)
             return lang.busy(last) if result.startswith("Not done:") else result
@@ -1919,6 +1944,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     try:
         yield from gen
     finally:
+        _MINE.__dict__.pop("turn", None)
         # the turn it took, unless it only heard Ultron itself
         rest = ""
         if (now := tasks.NOW) and now.turn == before + 1:
@@ -2091,7 +2117,7 @@ def _reply_events(conv: str, messages: list[dict[str, Any]]):
     if assistant_tools.is_own_echo(last):  # the mic caught Ultron (either app)
         logger.info("Ignored Ultron's own voice: %s", last[:80])
         return
-    turn = _take_turn()
+    turn = _MINE.turn = _take_turn()
     task = tasks.begin(turn, last)
     draft = _DRAFTS.pop(conv, None)
     if draft and time.time() - draft.get("ts", time.time()) > PENDING_SECONDS:

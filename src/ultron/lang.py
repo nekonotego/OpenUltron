@@ -274,7 +274,8 @@ def fixed_reply() -> str:
 
 # A new conversation, as the window takes it: nothing before this line goes to an AI.
 NEW_CHAT = re.compile(
-    r"^\W*(ultron\W+)?((start (a )?)?(new|fresh)|forget (this|our)) (conversation|chat)\W*$",
+    r"^\W*(ultron\W+)?((start (a )?)?(new|fresh)|forget (this|our)) (conversation|chat)\W*$|"
+    r"^\W*((ultron|奥创|ウルトロン)\W*)?(新しい会話|会話を(リセット|忘れて|始め直して)|(开始|開始|来个|换个)?新(的)?(对话|對話|会话|聊天)|重新开始(对话|聊天)|忘(掉|了)(刚才|之前)的(对话|聊天)|nueva conversaci[oó]n).{0,6}$",
     re.I,
 )
 

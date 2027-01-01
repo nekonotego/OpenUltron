@@ -27,7 +27,7 @@ From then on, double-click **`Start Ultron.cmd`**. Try *"Ultron, what's the weat
 
 - **Setup failed:** `setup-ultron.log` in the folder says why. Double-click `Setup Ultron.cmd` again; it carries on.
 - **Update:** download the new ZIP, extract it, run its `Setup Ultron.cmd`. Your settings, voice and memory live in `%USERPROFILE%\.openjarvis` and stay.
-- **Uninstall:** right-click the tray icon to quit, delete the folder and `%USERPROFILE%\.openjarvis`. Node.js and Ollama are under Windows' Apps.
+- **Uninstall:** right-click the tray icon, untick starting with Windows, quit, then delete the folder and `%USERPROFILE%\.openjarvis`. Node.js and Ollama are under Windows' Apps.
 - **It doesn't hear you:** `%USERPROFILE%\.openjarvis\desktop.log` names the microphone it uses.
 
 </details>

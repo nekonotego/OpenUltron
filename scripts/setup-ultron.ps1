@@ -117,6 +117,15 @@ try {
 
     Say "Starting Ultron"
     Start-Process -FilePath (Join-Path $PWD "Start Ultron.cmd") -WorkingDirectory $PWD
+    # Is it this one that runs, and not an older copy from another folder?
+    $mine = $null
+    foreach ($try in 1..30) {
+        Start-Sleep -Seconds 2
+        $mine = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$here\.venv\", "OrdinalIgnoreCase") }
+        if ($mine) { break }
+    }
+    if (-not $mine) { throw "Ultron didn't start from this folder. Quit the Ultron near the clock if there is one, then double-click Start Ultron.cmd" }
     Write-Host "Done. Ultron's icon appears near the clock. The first start downloads the speech models (1-2 GB): give it a few minutes." -ForegroundColor Green
 }
 catch {
