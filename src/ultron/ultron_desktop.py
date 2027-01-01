@@ -1386,7 +1386,7 @@ class Ears:
         mouth = self.app.mouth
         noise = 100.0  # a usual room, until this one is known
         pre = PreRoll()  # the soft start of what you say is under the loudness bar
-        recent: collections.deque = collections.deque(maxlen=25)  # 2 s, for voice ID
+        recent: collections.deque = collections.deque(maxlen=100)  # 8 s, for the name
         off = 0.0  # since when the microphone is off
         while not self.restart.is_set():
             chunk = self._read(stream)
@@ -1406,17 +1406,8 @@ class Ears:
                 log.info("Wake word ignored: Ultron just said its own name")
                 word = None
             if word:
-                said = np.concatenate(list(recent)).astype(np.float32) / 32768.0
-                log.info("Wake word (keyword): %s", word)
-                if s.get("save_samples"):
-                    samples.save_burst(said, f"[keyword] {word}", True)
-                if voice_id.is_owner(said):
-                    mouth.stop()
-                    self.app.set_state("hearing")
-                    # Keep the last 0.8 s: "Ultron, open..." said in one breath.
-                    self._hear(stream, stt, list(recent)[-10:], noise, wake_word=True)
-                    pre.clear()
-                    recent.clear()
+                self._called(word, stream, stt, recent, noise)
+                pre.clear()
                 continue
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
             follow = (
@@ -1470,12 +1461,19 @@ class Ears:
                 frames, quiet, peak = [chunk], 0, level
                 # Up to 1.6 s, or until 0.48 s of silence. Staying in needs a lower bar than
                 # getting in: a quiet laptop mic dips below the trigger level mid-word.
-                while len(frames) < 20 and quiet < 6:
+                while len(frames) < 20 and quiet < 6 and not word:
                     c = self._read(stream)
                     frames.append(c)
+                    recent.append(c)
+                    # It must hear this too: the name is nearly always in here.
+                    word = self.kws.accept(c) if self.kws is not None else None
                     lv = float(np.sqrt(np.mean(c.astype(np.float32) ** 2)))
                     peak = max(peak, lv)
                     quiet = 0 if goes_on(lv, noise) else quiet + 1
+                if word and not self._own_name(mouth):
+                    pre.clear()
+                    self._called(word, stream, stt, recent, noise)
+                    continue
                 frames = [*pre.frames(mouth), *frames]
                 audio = np.concatenate(frames).astype(np.float32) / 32768.0
                 audio = np.concatenate(
@@ -1521,6 +1519,21 @@ class Ears:
                     if follow or talk
                     else "idle"
                 )
+
+    def _called(self, word: str, stream, stt, recent, noise: float) -> None:
+        """The keyword spotter heard the name."""
+        ago = self.kws.behind
+        frames = list(recent)[-(25 + ago) :]  # the name, and all you said since
+        said = np.concatenate(frames[:25]).astype(np.float32) / 32768.0
+        log.info("Wake word (keyword): %s, %d ms ago", word, ago * 80)
+        if self.app.s.get("save_samples"):
+            samples.save_burst(said, f"[keyword] {word}", True)
+        if voice_id.is_owner(said):
+            self.app.mouth.stop()
+            self.app.set_state("hearing")
+            # From just before the name: "Ultron, open..." said in one breath.
+            self._hear(stream, stt, frames[-(10 + ago) :], noise, wake_word=True)
+        recent.clear()
 
     def _record(self, stream, frames, noise, limit_s: float = 20, finished=None):
         """Keep reading until a pause; None if nobody spoke within 5 s.

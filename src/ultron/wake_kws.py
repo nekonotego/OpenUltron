@@ -232,6 +232,7 @@ def _worker(conn, root: str, languages: list[str], download_missing: bool, env: 
     except Exception as exc:  # report, then let the parent fall back to Whisper
         conn.send(("error", f"{type(exc).__name__}: {exc}"))
         return
+    heard = 0
     while True:
         try:
             data = conn.recv_bytes()
@@ -239,14 +240,19 @@ def _worker(conn, root: str, languages: list[str], download_missing: bool, env: 
             return
         if not data:
             return
+        heard += 1
         hit = wake.accept(np.frombuffer(data, dtype=np.int16))
         if hit:
-            conn.send(("hit", hit))
+            conn.send(("hit", (hit, heard)))
 
 
 class KeywordWakeProcess:
     """Same use as KeywordWake (start, ready, accept), with sherpa-onnx kept in a
-    child process. A hit arrives one chunk (80 ms) late; nothing is lost."""
+    child process. A hit arrives one chunk (80 ms) late, and more after Ultron was busy
+    and hands over what piled up: *behind* is how many chunks ago it was."""
+
+    behind = 0
+    _sent = 0
 
     def __init__(
         self, root: Path | None = None, languages: tuple[str, ...] = ("en", "zh")
@@ -284,7 +290,8 @@ class KeywordWakeProcess:
                         "Keyword wake word unavailable (%s); using Whisper", value
                     )
                 elif kind == "hit":
-                    hit = hit or value
+                    hit, at = value
+                    self.behind = self._sent - at
         except (EOFError, OSError):
             self._stop("the wake word process ended")
         return hit
@@ -304,6 +311,7 @@ class KeywordWakeProcess:
             return hit
         if self.ready and self._conn is not None:
             try:
+                self._sent += 1
                 self._conn.send_bytes(
                     np.ascontiguousarray(chunk, dtype=np.int16).tobytes()
                 )
