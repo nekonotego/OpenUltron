@@ -842,9 +842,54 @@ def _hold(win: Any, args: dict[str, Any]) -> dict[str, Any]:
     windows between Ultron's question and your yes."""
     app = str(args.get("app", "") or "")
     held: dict[str, Any] = {"app": app, "front": bool(args.get("front"))}
-    if win is not None and app.lower().strip() in {"", "active", "current", "this"}:
+    if win is not None:
         held["hwnd"] = win.NativeWindowHandle
     return held
+
+
+def _place(win: Any, el: _El) -> dict[str, Any]:
+    """What tells this item from its namesakes: its kind, where it is in the window, and
+    what else is in its row (a list has a "Delete" in every row)."""
+    r = win.BoundingRectangle
+    return {
+        "type": el.type,
+        "from": [el.x - r.left, el.y - r.top],
+        "row": _row_of(win, el),
+        "alone": [(e.name, e.type) for e in _snapshot(win)].count((el.name, el.type))
+        < 2,
+    }
+
+
+def _row_of(win: Any, el: _El) -> list[str]:
+    high = max(el.h // 2, 8)
+    return sorted(
+        e.name[:80]
+        for e in _snapshot(win)
+        if abs(e.y - el.y) <= high and (e.name, e.x) != (el.name, el.x)
+    )[:20]
+
+
+def _same_again(win: Any, name: str, place: dict[str, Any]) -> _El | None:
+    """The very item you said yes to, or None. Found in review: it was looked for again
+    by its name alone, and yes to the second "Delete" pressed the first, or "Delete all"."""
+    kind = place["type"]
+    now = [
+        e
+        for e in (_drawn(win) if kind == _DRAWN else _snapshot(win, fresh=True))
+        if (e.name, e.type) == (name, kind)
+    ]
+    if not place["alone"] or len(now) > 1:
+        # It had namesakes: the one in the same row, and in the same place if rows don't
+        # tell. A "Delete" that is left alone now may be another row's.
+        r, (x, y) = win.BoundingRectangle, place["from"]
+        now = [e for e in now if _row_of(win, e) == place["row"]]
+        if len(now) > 1 or not place["row"]:
+            now = [
+                e
+                for e in now
+                if abs(e.x - r.left - x) <= 12 and abs(e.y - r.top - y) <= 12
+            ]
+    return now[0] if len(now) == 1 else None
 
 
 def _held_window(args: dict[str, Any]) -> Any:
@@ -1639,13 +1684,13 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     "confirm": f"I'm about to click “{acts}” in {win.Name}. That may delete, send, buy, install "
                     "or change something. Say yes to click it, or cancel.",
                     "action": "click",
-                    "args": payload,
+                    "args": {**payload, "place": _place(win, ctrl)},
                 }
             aim(ctrl)
             return execute("click", {**payload, "at": [ctrl.x, ctrl.y]})  # this one
 
         if name == "desktop_drag":
-            path = []
+            path, places = [], []
             for key, label in (("id", "name"), ("to_id", "to_name")):
                 if args.get(key) is not None:
                     el, why = _numbered(win, args[key])
@@ -1657,6 +1702,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     if el is None:
                         return f"I couldn't find “{wanted}” in {win.Name}."
                 path.append([el.name, el.x, el.y])
+                places.append(el)
             payload = {"path": path, **_hold(win, args)}
             a, b = path[0][0], path[1][0]
             # In File Explorer a drop moves files; on a bin it deletes them.
@@ -1665,7 +1711,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     "confirm": f"I'm about to drag “{a}” to “{b}” in {win.Name}. That may move or "
                     "delete something. Say yes to do it, or cancel.",
                     "action": "drag",
-                    "args": payload,
+                    "args": {
+                        **payload,
+                        "places": [_place(win, e) for e in places],
+                    },
                 }
             return execute("drag", payload)
 
@@ -1776,6 +1825,11 @@ def execute(action: str, args: dict[str, Any]) -> str:
             if win is None:
                 return "That window is gone."
             a, b = (_El(n, "", x, y, False) for n, x, y in args["path"])
+            if args.get("places"):  # after a "yes": the page may have changed
+                a, b = map(_same_again, [win, win], [a.name, b.name], args["places"])
+            if a is None or b is None:
+                gone = args["path"][0 if a is None else 1][0]
+                return f"“{gone}” is no longer there."
             done = f"Dragged “{a.name}” to “{b.name}” in {win.Name}"
             if not _behind(win, args):
                 focus(win.NativeWindowHandle)
@@ -1792,9 +1846,8 @@ def execute(action: str, args: dict[str, Any]) -> str:
                 return "That window is gone."
             if args.get("at"):  # just checked: the very item asked for, not a namesake
                 ctrl = _El(args["name"], "", *args["at"], False)
-            else:  # after a "yes": find it again, it may have moved
-                again = _find_drawn if args.get("seen") else _find
-                ctrl = again(win, args["name"])
+            else:  # after a "yes": the page may have changed meanwhile
+                ctrl = _same_again(win, args["name"], args["place"])
             if ctrl is None:
                 return f"“{args['name']}” is no longer there."
             if args.get("right") and (args.get("menu") or _behind(win, args)):

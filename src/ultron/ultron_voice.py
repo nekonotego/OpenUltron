@@ -114,6 +114,16 @@ def _defaults() -> dict[str, Any]:
     }
 
 
+def private() -> bool:
+    """ "Private voice" in the tray menu: nothing said may leave this PC. Found in
+    review: only the microphone's side kept to it, and the window still went online."""
+    try:
+        desk = _file().with_name("desktop.json").read_text(encoding="utf-8")
+        return bool(json.loads(desk).get("private_voice"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def settings() -> dict[str, Any]:
     """The saved voice settings, filled in with defaults (keys included: server side only)."""
     out = _defaults()
@@ -321,6 +331,8 @@ def synth(
     """
     import soundfile as sf
 
+    if private():
+        raise RuntimeError("You chose the voice that uses no internet")
     s = settings()
     provider, lang = s["provider"], language(text)
     if (

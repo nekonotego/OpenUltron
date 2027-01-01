@@ -832,11 +832,12 @@ export function UltronPage() {
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
         if (onPhone()) return void speakNative(text, own || s.lang).catch(() => undefined).then(resolve);
         const u = new SpeechSynthesisUtterance(text);
-        const v = own
-          ? speechSynthesis.getVoices().find((x) => x.lang === own && /Natural/i.test(x.name)) ||
-            speechSynthesis.getVoices().find((x) => x.lang === own)
-          : pickBrowserVoice(s.browserVoice);
-        if (v) u.voice = v;
+        // Only voices on this PC: the "Natural" ones send the text to Microsoft.
+        const here = speechSynthesis.getVoices().filter((x) => x.localService);
+        const mine = own ? undefined : pickBrowserVoice(s.browserVoice);
+        const v = mine?.localService ? mine : here.find((x) => x.lang.startsWith((own || s.lang).slice(0, 2)));
+        if (!v) return resolve(); // without one it would pick an online voice
+        u.voice = v;
         if (own) u.lang = own;
         u.rate = s.rate;
         u.onend = u.onerror = () => resolve();
@@ -880,6 +881,7 @@ export function UltronPage() {
         replyRef.current = '';
         localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
         say({ role: 'ultron', text: 'Fresh start.' });
+        void logTurn(text, 'Fresh start.'); // so the microphone's side starts afresh too
         abortRef.current = null;
         return resume();
       }

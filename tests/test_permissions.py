@@ -94,11 +94,12 @@ def test_listed_keys_ask_first(desktop, monkeypatch, combo):
 
 @pytest.mark.parametrize("label", ["删除", "发送", "送信", "Buy now", "Enviar"])
 def test_listed_buttons_ask_first(desktop, monkeypatch, label):
-    win = NS(Name="App", NativeWindowHandle=1)
+    win = NS(Name="App", NativeWindowHandle=1, BoundingRectangle=NS(left=0, top=0))
     monkeypatch.setattr(desktop, "_window", lambda app: win)
     monkeypatch.setattr(
         desktop, "_find", lambda w, n: desktop._El(label, "Button", 1, 1, False)
     )
+    monkeypatch.setattr(desktop, "_snapshot", lambda w, **k: [])
     assert "confirm" in desktop.run("desktop_click", {"name": label}, "")
 
 

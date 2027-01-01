@@ -2466,6 +2466,11 @@ def reply(conv: str, messages: list[dict[str, Any]]) -> tuple[str, bool]:
 # -- HTTP ------------------------------------------------------------------------
 
 
+# The window and the microphone are one assistant to you. Each had its own question
+# waiting: a yes said aloud to what the window asked did what was asked aloud before.
+_HERE = {"voice": "pc", "desktop": "pc"}
+
+
 class _ReplyRequest(BaseModel):
     conversation_id: str = "voice"
     messages: list[dict[str, Any]]
@@ -2561,7 +2566,8 @@ def ultron_apps(request: Request, day: str = "today") -> dict[str, Any]:
 @ultron_router.post("/v1/ultron/reply")
 def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
     _check(request, json_body=True)
-    text, pending = reply(req.conversation_id, req.messages)
+    conv = _HERE.get(req.conversation_id, req.conversation_id)
+    text, pending = reply(conv, req.messages)
     from ultron.server import assistant_tools
 
     assistant_tools.remember_said(text)
@@ -2652,7 +2658,8 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
                 logger.info("Vision mode saw: %s", seen[:160])
                 messages = vision_mode.with_view(messages, seen)
-            for item in reply_events(req.conversation_id, messages):
+            conv = _HERE.get(req.conversation_id, req.conversation_id)
+            for item in reply_events(conv, messages):
                 if isinstance(item, str):
                     said += item
                     if re.search(r"[.!?।]\s*$", said):
@@ -3234,6 +3241,8 @@ def _history_add(entries: list[dict[str, Any]]) -> int:
         if not isinstance(text, str) or not text.strip() or not eid or eid in seen:
             continue
         seen.add(eid)
+        if e["role"] == "user" and lang.NEW_CHAT.match(text):
+            _DRAFTS.clear()  # a question from the old one must not be answered now
         added.append(
             {
                 "id": eid,

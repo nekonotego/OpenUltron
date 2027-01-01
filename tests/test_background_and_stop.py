@@ -33,7 +33,12 @@ class Pattern:
 def behind(desktop, monkeypatch):  # noqa: F811
     """ChatGPT (window 7) behind the window you work in (1)."""
     d = desktop
-    win = NS(Name="ChatGPT", ClassName="x", NativeWindowHandle=7)
+    win = NS(
+        Name="ChatGPT",
+        ClassName="x",
+        NativeWindowHandle=7,
+        BoundingRectangle=NS(left=0, top=0),
+    )
     d.log, d.item, d.patterns = [], None, {}
     monkeypatch.setattr(d, "_window", lambda app: win)
     monkeypatch.setattr(d, "_held_window", lambda args: win)
@@ -149,6 +154,7 @@ def test_drags_that_could_move_or_delete_ask(behind, monkeypatch):
     cards = {"name": "Card one", "to_name": "Card two"}
     d.run("desktop_drag", cards, "")
     assert d.log == ["borrow", "Card one>Card two", "give back"]
+    monkeypatch.setattr(d, "_snapshot", lambda w, **k: [])
     bin_ = d.run("desktop_drag", {"name": "a.txt", "to_name": "回收站"}, "")
     d._window("").ClassName = "CabinetWClass"  # File Explorer: a drop moves files
     assert "confirm" in bin_ and "confirm" in d.run("desktop_drag", cards, "")

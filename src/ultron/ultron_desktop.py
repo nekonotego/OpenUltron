@@ -1025,6 +1025,9 @@ class Brain:
             r = httpx.get(f"{API}/v1/ultron/history", params={"limit": 40}, timeout=3)
             cutoff = time.time() - 30 * 60
             for e in r.json().get("entries", []):
+                if e.get("role") == "user" and lang.NEW_CHAT.match(e.get("text") or ""):
+                    lines = []
+                    continue
                 if e.get("ts", 0) >= cutoff and e.get("text"):
                     role = "assistant" if e.get("role") == "ultron" else "user"
                     lines.append({"role": role, "content": e["text"]})
@@ -1104,7 +1107,9 @@ class Brain:
 def pick_mic(wanted: str) -> int | None:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    mme = next(
+        (i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME"), None
+    )
     mics = [
         (i, d["name"])
         for i, d in enumerate(sd.query_devices())
@@ -1114,6 +1119,8 @@ def pick_mic(wanted: str) -> int | None:
         hit = next((i for i, n in mics if wanted.lower() in n.lower()), None)
         if hit is not None:
             return hit
+        # You chose one and it was unplugged: never listen with another instead.
+        raise LookupError(f"The microphone you chose isn't there: {wanted}")
     default = sd.default.device[0]
     if (
         default is not None
@@ -1304,7 +1311,16 @@ class Ears:
                     time.sleep(5)
                     continue
                 self._online()
-            dev = pick_mic(self.app.s["mic"])
+            try:
+                dev = pick_mic(self.app.s["mic"])
+            except LookupError as exc:
+                log.info("%s", exc)
+                self._mic_is_back()  # nothing to rescue: it waits for yours
+                self.app.set_state("error")
+                self.app.mouth.tell("mic_gone")
+                time.sleep(3)
+                self._audio_afresh()  # or a new one is never seen
+                continue
             try:
                 with sd.InputStream(
                     samplerate=SR,

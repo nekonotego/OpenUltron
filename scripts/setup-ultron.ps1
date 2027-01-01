@@ -35,6 +35,8 @@ try {
     $here = $PWD.Path
     $mine = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         ($_.ExecutablePath -and $_.ExecutablePath.StartsWith("$here\.venv\", "OrdinalIgnoreCase")) -or
+        # an older copy in another folder: it would stay the one that runs
+        ($_.Name -like "python*" -and $_.CommandLine -like "*-m ultron.*") -or
         ($_.Name -eq "node.exe" -and $_.CommandLine -and $_.CommandLine.IndexOf($here, [StringComparison]::OrdinalIgnoreCase) -ge 0)
     }
     if ($mine) {

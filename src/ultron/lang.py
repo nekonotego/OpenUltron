@@ -272,6 +272,12 @@ def fixed_reply() -> str:
     return ultron_voice.settings()["reply_lang"]
 
 
+# A new conversation, as the window takes it: nothing before this line goes to an AI.
+NEW_CHAT = re.compile(
+    r"^\W*(ultron\W+)?((start (a )?)?(new|fresh)|forget (this|our)) (conversation|chat)\W*$",
+    re.I,
+)
+
 _NOTES = {  # shown on the screen, not spoken
     "starting": {
         "zh": "正在启动，还听不见。大约一分钟后会告诉你可以说话。",
@@ -302,6 +308,12 @@ _NOTES = {  # shown on the screen, not spoken
         "ja": "マイクはオフです。オーブ下のマイクを押すとオンになります。",
         "es": "Micrófono apagado. Púlsalo bajo el orbe para encenderlo.",
         "en": "Microphone off. Press it under the orb to turn it on.",
+    },
+    "mic_gone": {
+        "zh": "找不到你选的麦克风。请重新插上，或右键图标，在「麦克风」里另选一个。",
+        "ja": "選んだマイクが見つかりません。つなぎ直すか、アイコンを右クリックして選び直してください。",
+        "es": "No encuentro el micrófono elegido. Conéctalo o elige otro en el menú del icono.",
+        "en": "The microphone you chose isn't there. Plug it in, or choose another in the icon's menu.",
     },
     "standby": {
         "zh": "待机中。先叫一声「奥创」，我才会听。",
