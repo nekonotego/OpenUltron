@@ -160,8 +160,9 @@ def test_the_voice_without_internet_is_kept_to_everywhere(home, monkeypatch):
     file = ultron_voice._file().with_name("desktop.json")
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps({"private_voice": True}))
-    with pytest.raises(RuntimeError):
-        ultron_voice.synth("私の秘密")
+    made = ("made here", 48000)
+    monkeypatch.setattr(ultron_voice, "offline", lambda text: made)
+    assert ultron_voice.speak("私の秘密") == (*made, "private")
 
 
 def test_a_microphone_you_chose_is_not_replaced(monkeypatch):

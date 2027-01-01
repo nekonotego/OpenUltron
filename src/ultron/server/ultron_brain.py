@@ -24,6 +24,7 @@ from datetime import datetime
 from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.utils import parseaddr
+from functools import partial
 from typing import Any
 
 import httpx
@@ -552,7 +553,18 @@ def get_weather(location: str) -> dict[str, Any]:
 # Each free engine fails often (rate limits, empty pages), so ask several at once
 # and keep the first one that answers. ponytail: no ranking or merging; add a paid
 # search API (Brave/Tavily key) if even this misses too much.
-_SEARCH_ENGINES = ("yandex", "yahoo", "google", "bing", "auto")
+# Only ones ddgs still has: for a name it no longer knows it asks all of them, so one
+# question went to each four times and they began to refuse.
+_SEARCH_ENGINES = ("yahoo", "startpage", "brave", "duckduckgo", "mojeek")
+
+
+def _system_dns() -> None:
+    """Look web addresses up the way Windows does. Found live: the search library's own
+    way opens a port to the whole network, and Windows' firewall asked about Python."""
+    import ddgs.http_client as client
+
+    if not isinstance(client.primp.Client, partial):
+        client.primp.Client = partial(client.primp.Client, dns_resolver="system")
 
 
 def web_search(query: str) -> list[dict[str, str]]:
@@ -564,6 +576,7 @@ def web_search(query: str) -> list[dict[str, str]]:
     query = str(query or "").strip()[:200]
     if not query:
         return []
+    _system_dns()
     pool = ThreadPoolExecutor(len(_SEARCH_ENGINES))
     jobs = [
         pool.submit(DDGS().text, query, max_results=5, backend=be)
@@ -2770,14 +2783,16 @@ def ultron_speak(req: _SpeakRequest, request: Request) -> Response:
     from ultron import ultron_voice
 
     try:
-        audio, sr = ultron_voice.synth(req.text)
+        audio, sr, why = ultron_voice.speak(req.text)
+    except ultron_voice.NoVoice as exc:
+        raise HTTPException(status_code=503, detail=lang.note("no_voice")) from exc
     except Exception as exc:
         logger.warning("Ultron voice failed: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="voice unavailable") from exc
     return Response(
         ultron_voice.wav_bytes(audio, sr),
         media_type="audio/wav",
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": "no-store", "X-This-PC": why},
     )
 
 

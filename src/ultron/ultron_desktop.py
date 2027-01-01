@@ -711,7 +711,6 @@ class Mouth:
         self.you, self.caption = "", []  # what you said, and the answer to it so far
         self.asked = 0.0
         self.note, self.note_until = lang.note("starting"), time.time() + 10
-        self._sapi = None
         from ultron import ultron_voice
         from ultron.aec import EchoCanceller
 
@@ -769,11 +768,6 @@ class Mouth:
         self.gen += 1
         sd.stop()
         self.aec.stop()  # the speakers went quiet: nothing left to cancel
-        if self._sapi is not None:
-            try:
-                self._sapi.Speak("", 3)  # SVSFlagsAsync | SVSFPurgeBeforeSpeak
-            except Exception:
-                pass
 
     def echo(self, heard: str, started: float | None = None) -> bool:
         """True when the mic only caught Ultron's own recent words.
@@ -796,18 +790,9 @@ class Mouth:
     def _edge(self, text: str) -> np.ndarray | None:
         from ultron import ultron_voice
 
-        return ultron_voice.synth(
+        return ultron_voice.speak(
             text, self.s.get("voice") or None, hint=self.lang_hint
-        )
-
-    def _local(self, text: str, gen: int) -> None:
-        import comtypes.client
-
-        if self._sapi is None:
-            self._sapi = comtypes.client.CreateObject("SAPI.SpVoice")
-        self._sapi.Speak(text, 1)  # async
-        while gen == self.gen and not self._sapi.WaitUntilDone(100):
-            pass
+        )[:2]
 
     def _synth(self) -> None:
         while True:
@@ -815,14 +800,10 @@ class Mouth:
             if gen != self.gen:
                 continue
             audio = None
-            if not self.s["private_voice"]:
-                try:
-                    audio = self._edge(text)
-                except Exception as exc:
-                    log.warning(
-                        "Online voice failed (%s); using the offline voice",
-                        type(exc).__name__,
-                    )
+            try:
+                audio = self._edge(text)
+            except Exception:
+                log.warning("No voice could say it", exc_info=True)
             self.ready.put((gen, text, audio))
 
     def _loop(self) -> None:
@@ -855,7 +836,7 @@ class Mouth:
                             sd.play(*audio)
                             sd.wait()
                     else:
-                        self._local(text, gen)
+                        self.tell("no_voice")
             except Exception:
                 log.warning("Speaking failed", exc_info=True)
             finally:

@@ -316,6 +316,12 @@ _NOTES = {  # shown on the screen, not spoken
         "es": "No encuentro el micrófono elegido. Conéctalo o elige otro en el menú del icono.",
         "en": "The microphone you chose isn't there. Plug it in, or choose another in the icon's menu.",
     },
+    "no_voice": {
+        "zh": "这台电脑没有装这种语言的离线声音，所以读不出来。可以在 Windows 设置的「语音」里添加，或在图标菜单里关掉「私密语音」。",
+        "ja": "このパソコンには、その言語の声が入っていないので読み上げられません。",
+        "es": "Este PC no tiene una voz para ese idioma, así que no puedo leerlo en voz alta.",
+        "en": "This PC has no voice for that language, so I can't read it aloud.",
+    },
     "standby": {
         "zh": "待机中。先叫一声「奥创」，我才会听。",
         "ja": "待機中です。「ウルトロン」と呼ぶと聞きます。",

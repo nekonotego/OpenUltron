@@ -396,6 +396,69 @@ def synth(
         return x.astype(np.float32), sr
 
 
+# -- without the internet ---------------------------------------------------------------
+
+_WINDOWS_LANG = {
+    "en": ("409", "809"),
+    "zh": ("804", "404"),
+    "ja": ("411",),
+    "es": ("C0A", "80A"),
+}  # as Windows numbers them
+
+
+class NoVoice(RuntimeError):
+    """This PC has no voice for that language."""
+
+
+def _windows_voice(text: str, code: str) -> tuple[np.ndarray, int]:
+    """Windows' own voice for that language. Never another one: found live, an English
+    voice given a Japanese sentence says only the numbers in it, in English."""
+    import comtypes
+    import comtypes.client
+
+    comtypes.CoInitialize()
+    talker = comtypes.client.CreateObject("SAPI.SpVoice")
+    for number in _WINDOWS_LANG[code]:
+        found = talker.GetVoices(f"Language={number}")
+        if found.Count:
+            break
+    else:
+        raise NoVoice(code)
+    talker.Voice = found.Item(0)
+    out = comtypes.client.CreateObject("SAPI.SpMemoryStream")
+    out.Format.Type = 22  # SAFT22kHz16BitMono
+    talker.AudioOutputStream = out
+    talker.Speak(text, 16)  # SVSFIsNotXML: wait until all of it is made
+    sound = np.frombuffer(bytes(out.GetData()), dtype="<i2")
+    if not len(sound):
+        raise NoVoice(code)
+    return sound.astype(np.float32) / 32768, 22050
+
+
+def offline(text: str) -> tuple[np.ndarray, int]:
+    """Read aloud by this PC alone. Raises NoVoice when it can't in that language."""
+    code = language(text)
+    return _windows_voice(text, code)
+
+
+def speak(
+    text: str, voice: str | None = None, hint: str | None = None
+) -> tuple[np.ndarray, int, str]:
+    """synth(), or the voice of this PC when you chose that or the other one fails.
+    The third part says why it was this PC's: "private", "failed" or ""."""
+    if private():
+        return *offline(text), "private"
+    try:
+        return *synth(text, voice, hint=hint), ""
+    except Exception as exc:
+        import logging
+
+        logging.getLogger("ultron.voice").warning(
+            "Online voice failed (%s); using the offline voice", type(exc).__name__
+        )
+    return *offline(text), "failed"
+
+
 # -- Style-Bert-VITS2, started on demand ------------------------------------------------
 _SBV2: dict[str, Any] = {"proc": None, "token": ""}
 _SBV2_LOCK = threading.Lock()
