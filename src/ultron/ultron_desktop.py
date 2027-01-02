@@ -1906,10 +1906,9 @@ def orb_frames(state: str, size: int):
     with Image.open(Path(__file__).with_name("widget_orb") / f"{look}.webp") as im:
         for f in ImageSequence.Iterator(im):
             f = f.convert("RGBA").resize((size, size), Image.LANCZOS)
-            if state in (
-                "starting",
-                "paused",
-            ):  # grey while starting up or with the mic off
+            # Grey only while starting up. With the microphone off it was a black lump on
+            # a dark screen: it keeps its colour and stands still, and the button is red.
+            if state == "starting":
                 f = Image.merge(
                     "RGBA",
                     (*ImageOps.grayscale(f).convert("RGB").split(), f.getchannel("A")),
@@ -1939,7 +1938,7 @@ class Widget:
         "hearing": 1.0,
         "thinking": 1.0,
         "speaking": 1.0,
-        "paused": 0.55,
+        "paused": 0.9,
         "error": 0.9,
         "starting": 0.6,
     }
