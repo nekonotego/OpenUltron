@@ -65,3 +65,13 @@ def test_a_search_opens_no_port_to_the_network(monkeypatch):
     b._system_dns()
     client.HttpClient()
     assert made["dns_resolver"] == "system"
+
+
+def test_a_short_stop_cuts_it_off():
+    from ultron.ultron_desktop import is_barge_in
+
+    said = ["东京塔高三百三十三米，位于港区。"]
+    for heard in ("停。", "停下", "别说了", "等一下", "Stop.", "止めて", "やめて"):
+        assert is_barge_in(heard, said), heard
+    assert not is_barge_in("停", ["公交车站可以停车。"])
+    assert not is_barge_in("嗯", said)

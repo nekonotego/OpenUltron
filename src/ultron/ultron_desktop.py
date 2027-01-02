@@ -679,6 +679,9 @@ def is_echo(heard: str, said: list[str]) -> bool:
 def is_barge_in(heard: str, said: list[str]) -> bool:
     """The user talking over Ultron: 3+ real words, under 30% of them its own. Whisper
     invents words from short noise ("I'm sorry, I'm sorry"), so two isn't enough."""
+    if any(p.match(heard) for p in (_STOP, lang.STOP_INTL, lang.HOLD_INTL)):
+        # 止めて and "stop" are too short for the count below: it talked right on.
+        return _plain(heard) not in _plain(" ".join(said))
     words, spoken = _words(heard), set(_words(" ".join(said)))
     return len(words) >= 3 and sum(w in spoken for w in words) < 0.3 * len(words)
 

@@ -219,6 +219,11 @@ STOP_INTL = re.compile(
     re.I,
 )
 STOP_CJK = STOP_INTL
+# Also cuts it short, but is an answer as well (see NO_INTL): what follows decides.
+HOLD_INTL = re.compile(
+    r"^\W*(等等|等一下|别|不要|算了|(ちょっと)?(待って|やめて)|espera|no|nada)\W*$",
+    re.I,
+)
 
 # What Whisper invents from silence (it learned on subtitled video).
 HALLUCINATION_INTL = re.compile(
